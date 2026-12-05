@@ -51,6 +51,7 @@ impl App {
         };
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (Arc::as_ptr(&self.model) as usize).hash(&mut h);
+        self.print_marks_key().hash(&mut h);
         for b in &self.model.bodies {
             b.id.hash(&mut h);
             self.visible(b.id).hash(&mut h);
@@ -67,6 +68,7 @@ impl App {
                 return Some(m.clone());
             }
         }
+        let marks = self.print_marks();
         let mut all = Geo::default();
         for b in &self.model.bodies {
             if !self.visible(b.id) {
@@ -80,6 +82,13 @@ impl App {
             if Some(b.id) == sel || Some(b.from) == sel_feature {
                 for p in &mut g.prims {
                     p.color = mix(p.color, SEL_TINT, 0.45);
+                }
+            }
+            if let Some(v) = marks.as_ref().and_then(|m| m.get(&b.id)) {
+                for &(i, c) in v {
+                    if let Some(p) = g.prims.get_mut(i) {
+                        p.color = c;
+                    }
                 }
             }
             all.merge(&g);

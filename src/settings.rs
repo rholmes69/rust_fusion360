@@ -24,6 +24,8 @@ pub struct Settings {
     pub fast_model: String,
     /// OpenRouter spending limit per session in USD (0 = no limit).
     pub budget_usd: f64,
+    /// Printer limits for the Print Check.
+    pub print: crate::print::PrintSettings,
 }
 
 impl Default for Settings {
@@ -38,6 +40,7 @@ impl Default for Settings {
             prompt_mode: "auto".into(),
             fast_model: String::new(),
             budget_usd: 1.0,
+            print: Default::default(),
         }
     }
 }

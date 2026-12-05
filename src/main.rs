@@ -13,19 +13,23 @@ mod llm;
 mod model;
 mod multiview;
 mod openrouter;
+mod print;
 mod prims;
 mod render;
 mod settings;
 mod sketch;
 mod solid;
 mod store;
+mod three_mf;
 
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // formforge [design.formforge] [--sample <name>] [--copilot "<prompt>"] [--copilot-model <model>]
-    //           [--pictures <a.png> <b.jpg> ...]
+    //           [--pictures <a.png> <b.jpg> ...] [--print]
     //           | --export-stl <out.stl> <design.formforge>
+    //           | --export-3mf <out.3mf> <design.formforge> [--lay-out]
+    //           | --print-check <design.formforge>
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = argv.iter().position(|a| a == "--export-stl") {
         match export_stl(&argv, i) {
@@ -39,12 +43,25 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
+    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check") {
+        match print_cli(&argv, i) {
+            Ok(msg) => {
+                println!("{}", msg.trim_end());
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("formforge {}: {e}", argv[i]);
+                std::process::exit(1);
+            }
+        }
+    }
     let mut path = None;
     let mut sample = None;
     let mut copilot_prompt = None;
     let mut copilot_model = None;
     let mut pictures: Vec<std::path::PathBuf> = vec![];
     let mut in_pictures = false;
+    let mut open_print = false;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
         if in_pictures && !a.starts_with("--") {
@@ -54,6 +71,7 @@ fn main() -> eframe::Result<()> {
         in_pictures = false;
         match a.as_str() {
             "--pictures" => in_pictures = true,
+            "--print" => open_print = true,
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
             "--copilot-model" => copilot_model = args.next(),
@@ -73,22 +91,62 @@ fn main() -> eframe::Result<()> {
             if !pictures.is_empty() {
                 a.open_pictures(&cc.egui_ctx, &pictures);
             }
+            if open_print {
+                a.print.open = true;
+                a.print.highlight = true;
+            }
             Ok(Box::new(a))
         }),
     )
+}
+
+/// The design named on the command line (a file, or `--sample <name>`), skipping the
+/// argument positions in `skip`.
+fn cli_doc(argv: &[String], skip: &[usize]) -> Result<model::Document, String> {
+    if let Some(k) = argv.iter().position(|a| a == "--sample") {
+        let name = argv.get(k + 1).ok_or("give a sample name after --sample")?;
+        return examples::sample(name).ok_or_else(|| format!("no sample called {name}"));
+    }
+    let file = argv.iter().enumerate().find(|(k, a)| !skip.contains(k) && !a.starts_with("--")).map(|(_, a)| std::path::PathBuf::from(a)).ok_or("give a .formforge file")?;
+    model::Document::load(&file)
+}
+
+/// `--print-check <design>` prints the printability report; `--export-3mf <out.3mf> <design>`
+/// writes one object per visible body (`--lay-out` turns and sets them out on the bed).
+/// Printer limits come from the user's settings.
+fn print_cli(argv: &[String], i: usize) -> Result<String, String> {
+    let s = settings::Settings::load().print;
+    if argv[i] == "--print-check" {
+        let doc = cli_doc(argv, &[i])?;
+        let m = model::replay(&doc);
+        return Ok(print::report_text(&doc, &m, &s));
+    }
+    let out = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give a .3mf path after --export-3mf")?;
+    let doc = cli_doc(argv, &[i, i + 1])?;
+    let m = model::replay(&doc);
+    if let Some((id, e)) = m.errors.iter().next() {
+        let name = doc.feature(*id).map(|f| f.name.clone()).unwrap_or_default();
+        return Err(format!("{name}: {e}"));
+    }
+    let lay_out = argv.iter().any(|a| a == "--lay-out");
+    let list = print::arrange(print::bodies(&doc, &m, None), &s, lay_out);
+    if list.is_empty() {
+        return Err("there are no visible bodies".into());
+    }
+    let n = list.len();
+    let off = print::off_bed(&list, &s);
+    let objects: Vec<three_mf::Object> = list.into_iter().map(|b| three_mf::Object { name: b.name, geo: b.geo, material: b.material }).collect();
+    io::write_atomic(std::path::Path::new(out), &three_mf::export_3mf(&objects)).map_err(|e| format!("could not write {out}: {e}"))?;
+    let warn = if off.is_empty() { String::new() } else { format!("
+warning: off the {:.0} x {:.0} mm bed: {}", s.bed[0], s.bed[1], off.join(", ")) };
+    Ok(format!("wrote {out}: {n} objects{}{warn}", if lay_out { ", laid out for printing" } else { "" }))
 }
 
 /// `formforge design.formforge --export-stl out.stl` (or `--sample <name>` instead of a file):
 /// builds the design and writes every visible body, posed by its joints, without a window.
 fn export_stl(argv: &[String], i: usize) -> Result<String, String> {
     let out = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give an .stl path after --export-stl")?;
-    let doc = if let Some(k) = argv.iter().position(|a| a == "--sample") {
-        let name = argv.get(k + 1).ok_or("give a sample name after --sample")?;
-        examples::sample(name).ok_or_else(|| format!("no sample called {name}"))?
-    } else {
-        let file = argv.iter().enumerate().find(|(k, a)| *k != i && *k != i + 1 && !a.starts_with("--")).map(|(_, a)| std::path::PathBuf::from(a)).ok_or("give a .formforge file to export")?;
-        model::Document::load(&file)?
-    };
+    let doc = cli_doc(argv, &[i, i + 1])?;
     let m = model::replay(&doc);
     if let Some((id, e)) = m.errors.iter().next() {
         let name = doc.feature(*id).map(|f| f.name.clone()).unwrap_or_default();

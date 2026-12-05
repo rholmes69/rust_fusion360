@@ -189,6 +189,14 @@ impl App {
                         ui.close_menu();
                         self.export(false);
                     }
+                    if ui.button("Export 3MF...").on_hover_text("For slicers: one object per body, with colours and materials").clicked() {
+                        ui.close_menu();
+                        self.export_3mf();
+                    }
+                    if ui.button("Export STL per body...").on_hover_text("One STL file per visible body, in a folder").clicked() {
+                        ui.close_menu();
+                        self.export_stl_per_body();
+                    }
                     ui.separator();
                     ui.menu_button("Samples", |ui| {
                         for (key, label) in crate::examples::SAMPLES {
@@ -338,6 +346,10 @@ impl App {
                     act = Some("Params");
                 }
                 ui.separator();
+                if ui.selectable_label(self.print.open, "Print Check").on_hover_text("Thin walls, overhangs, bridges, bed fit and the best print orientation; 3MF export").clicked() {
+                    self.print.open = !self.print.open;
+                    self.print.highlight |= self.print.open;
+                }
                 if ui.selectable_label(self.views.open, "Pictures to Parts").on_hover_text("Turn 1-9 views of a robot or part into an editable parts list, then build it").clicked() {
                     self.views.open = !self.views.open;
                 }
