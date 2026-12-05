@@ -40,7 +40,7 @@ independent, original project.
   area, size and a watertight (printable) check per body.
 - **Files**: `.formforge` designs (versioned JSON, atomic save), STL / OBJ import, STL
   and OBJ export (one object per body, with colours) of the bodies as posed.
-- **Autosave and recovery**: unsaved work is written to `%APPDATA%\FormForgeutosave`
+- **Autosave and recovery**: unsaved work is written to `%APPDATA%\FormForge\autosave`
   every minute; after a crash FormForge offers to recover it.
 - **Versions** (File > Versions): named snapshots kept inside the design file, with a
   list of what changed since each one and one-click restore (undoable).
@@ -50,6 +50,20 @@ independent, original project.
 - **AI Copilot** (Ctrl+K): describe a part in words ("a servo bracket for an MG996R with
   four M3 holes") or drop 1-9 pictures, and a local **Ollama** model or a cloud model on
   **OpenRouter** builds it as ordinary, editable timeline features and parameters.
+
+## Pictures to parts
+
+**Pictures to Parts** (ribbon) turns 1-9 photos or drawings of a robot or robot part into a design:
+
+1. Add or drop the pictures and tag each view (Front, Back, Left, Right, Top, Bottom, Iso, Detail).
+   Give a scale ("the base is 120 mm wide") and an optional note.
+2. Pick a model for each step, local (Ollama) or cloud (OpenRouter): a **vision** model reads the
+   views, a **planner** turns them into a parts table, a **builder** builds it.
+3. **Read views**, then **Plan parts**. Check and edit the parts table: name, type, size, position,
+   material, count, parent part and joint.
+4. **Build** sends the table to the Copilot, which makes one named body per row, adds the joints and
+   checks the result. The whole build is one undo step. Cloud costs are shown and count against the
+   Copilot budget.
 
 ## AI Copilot
 

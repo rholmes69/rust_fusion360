@@ -338,6 +338,9 @@ impl App {
                     act = Some("Params");
                 }
                 ui.separator();
+                if ui.selectable_label(self.views.open, "Pictures to Parts").on_hover_text("Turn 1-9 views of a robot or part into an editable parts list, then build it").clicked() {
+                    self.views.open = !self.views.open;
+                }
                 if ui.selectable_label(self.copilot.open, "AI Copilot").on_hover_text("Build and edit by chatting with a local or cloud model (Ctrl+K)").clicked() {
                     act = Some("Copilot");
                 }

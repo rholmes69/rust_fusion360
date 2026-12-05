@@ -11,6 +11,7 @@ mod hardware;
 mod io;
 mod llm;
 mod model;
+mod multiview;
 mod openrouter;
 mod prims;
 mod render;
@@ -23,6 +24,7 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // formforge [design.formforge] [--sample <name>] [--copilot "<prompt>"] [--copilot-model <model>]
+    //           [--pictures <a.png> <b.jpg> ...]
     //           | --export-stl <out.stl> <design.formforge>
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = argv.iter().position(|a| a == "--export-stl") {
@@ -41,9 +43,17 @@ fn main() -> eframe::Result<()> {
     let mut sample = None;
     let mut copilot_prompt = None;
     let mut copilot_model = None;
+    let mut pictures: Vec<std::path::PathBuf> = vec![];
+    let mut in_pictures = false;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
+        if in_pictures && !a.starts_with("--") {
+            pictures.push(a.into());
+            continue;
+        }
+        in_pictures = false;
         match a.as_str() {
+            "--pictures" => in_pictures = true,
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
             "--copilot-model" => copilot_model = args.next(),
@@ -55,7 +65,17 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, depth_buffer: 24, multisampling: 4, renderer: eframe::Renderer::Glow, centered: true, ..Default::default() };
-    eframe::run_native("FormForge", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, path, sample, copilot_prompt, copilot_model)))))
+    eframe::run_native(
+        "FormForge",
+        options,
+        Box::new(move |cc| {
+            let mut a = app::App::new(cc, path, sample, copilot_prompt, copilot_model);
+            if !pictures.is_empty() {
+                a.open_pictures(&cc.egui_ctx, &pictures);
+            }
+            Ok(Box::new(a))
+        }),
+    )
 }
 
 /// `formforge design.formforge --export-stl out.stl` (or `--sample <name>` instead of a file):
