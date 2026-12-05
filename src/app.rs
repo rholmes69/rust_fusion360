@@ -7,6 +7,7 @@ mod sketch_ui;
 mod store_ui;
 mod views_ui;
 mod print_ui;
+mod motion_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -77,6 +78,7 @@ pub struct App {
     pub hw: hardware_ui::HardwareState,
     pub views: views_ui::ViewsState,
     pub print: print_ui::PrintState,
+    pub motion: motion_ui::MotionState,
 }
 
 impl App {
@@ -119,6 +121,7 @@ impl App {
             hw: Default::default(),
             views: Default::default(),
             print: Default::default(),
+            motion: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -173,7 +176,7 @@ impl App {
             return;
         }
         // a Copilot answer is applied over several frames: it becomes one step when it ends
-        let busy = self.copilot.busy || ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
+        let busy = self.copilot.busy || self.animate.is_some() || self.motion.playing.is_some() || ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
         if busy {
             return;
         }
@@ -672,6 +675,7 @@ impl eframe::App for App {
         }
         self.run_pending_copilot();
         self.tick_animation(ctx);
+        self.tick_motion(ctx);
         self.shortcuts(ctx);
         self.rebuild();
 
@@ -695,6 +699,7 @@ impl eframe::App for App {
         self.hardware_window(ctx);
         self.views_window(ctx);
         self.print_window(ctx);
+        self.motion_window(ctx);
         self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {

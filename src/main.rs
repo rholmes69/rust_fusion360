@@ -11,6 +11,7 @@ mod hardware;
 mod io;
 mod llm;
 mod model;
+mod motion;
 mod multiview;
 mod openrouter;
 mod print;
@@ -26,10 +27,11 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // formforge [design.formforge] [--sample <name>] [--copilot "<prompt>"] [--copilot-model <model>]
-    //           [--pictures <a.png> <b.jpg> ...] [--print]
+    //           [--pictures <a.png> <b.jpg> ...] [--print] [--motion]
     //           | --export-stl <out.stl> <design.formforge>
     //           | --export-3mf <out.3mf> <design.formforge> [--lay-out]
     //           | --print-check <design.formforge>
+    //           | --collisions <design.formforge>
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = argv.iter().position(|a| a == "--export-stl") {
         match export_stl(&argv, i) {
@@ -43,7 +45,7 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
-    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check") {
+    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check" || a == "--collisions") {
         match print_cli(&argv, i) {
             Ok(msg) => {
                 println!("{}", msg.trim_end());
@@ -62,6 +64,7 @@ fn main() -> eframe::Result<()> {
     let mut pictures: Vec<std::path::PathBuf> = vec![];
     let mut in_pictures = false;
     let mut open_print = false;
+    let mut open_motion = false;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
         if in_pictures && !a.starts_with("--") {
@@ -72,6 +75,7 @@ fn main() -> eframe::Result<()> {
         match a.as_str() {
             "--pictures" => in_pictures = true,
             "--print" => open_print = true,
+            "--motion" => open_motion = true,
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
             "--copilot-model" => copilot_model = args.next(),
@@ -91,6 +95,7 @@ fn main() -> eframe::Result<()> {
             if !pictures.is_empty() {
                 a.open_pictures(&cc.egui_ctx, &pictures);
             }
+            a.motion.open = open_motion;
             if open_print {
                 a.print.open = true;
                 a.print.highlight = true;
@@ -115,6 +120,11 @@ fn cli_doc(argv: &[String], skip: &[usize]) -> Result<model::Document, String> {
 /// writes one object per visible body (`--lay-out` turns and sets them out on the bed).
 /// Printer limits come from the user's settings.
 fn print_cli(argv: &[String], i: usize) -> Result<String, String> {
+    if argv[i] == "--collisions" {
+        let doc = cli_doc(argv, &[i])?;
+        let m = model::replay(&doc);
+        return Ok(motion::report_text(&doc, &m));
+    }
     let s = settings::Settings::load().print;
     if argv[i] == "--print-check" {
         let doc = cli_doc(argv, &[i])?;

@@ -52,6 +52,7 @@ impl App {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (Arc::as_ptr(&self.model) as usize).hash(&mut h);
         self.print_marks_key().hash(&mut h);
+        self.motion_overlay_key().hash(&mut h);
         for b in &self.model.bodies {
             b.id.hash(&mut h);
             self.visible(b.id).hash(&mut h);
@@ -69,6 +70,7 @@ impl App {
             }
         }
         let marks = self.print_marks();
+        let (red, reach) = self.motion_overlay();
         let mut all = Geo::default();
         for b in &self.model.bodies {
             if !self.visible(b.id) {
@@ -84,6 +86,11 @@ impl App {
                     p.color = mix(p.color, SEL_TINT, 0.45);
                 }
             }
+            if red.contains(&b.id) {
+                for p in &mut g.prims {
+                    p.color = mix(p.color, super::motion_ui::HIT_TINT, 0.7);
+                }
+            }
             if let Some(v) = marks.as_ref().and_then(|m| m.get(&b.id)) {
                 for &(i, c) in v {
                     if let Some(p) = g.prims.get_mut(i) {
@@ -92,6 +99,9 @@ impl App {
                 }
             }
             all.merge(&g);
+        }
+        if let Some(r) = reach {
+            all.merge(&r);
         }
         let mesh = Arc::new(RenderMesh::from_geo(&all));
         self.mesh_cache = Some((key, mesh.clone()));
