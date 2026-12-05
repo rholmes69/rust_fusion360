@@ -1,0 +1,188 @@
+//! Sample designs shown under File > Samples.
+
+use crate::model::*;
+use crate::sketch::{Constraint, PlaneKind, Sketch};
+
+pub const SAMPLES: [(&str, &str); 3] = [
+    ("robot_arm", "Robot arm (2 links, turntable, joints)"),
+    ("servo_bracket", "Servo L-bracket (sketch + dimensions)"),
+    ("gear_pair", "Gear pair (20 and 40 teeth)"),
+];
+
+pub fn sample(name: &str) -> Option<Document> {
+    Some(match name {
+        "robot_arm" => robot_arm(),
+        "servo_bracket" => servo_bracket(),
+        "gear_pair" => gear_pair(),
+        _ => return None,
+    })
+}
+
+fn param(d: &mut Document, name: &str, expr: &str, comment: &str) {
+    d.params.push(Param { name: name.into(), expr: expr.into(), comment: comment.into() });
+}
+
+fn p3(a: &str, b: &str, c: &str) -> [String; 3] {
+    [a.into(), b.into(), c.into()]
+}
+
+fn name_body(d: &mut Document, b: BodyId, name: &str) {
+    d.appearance.insert(b, Appearance { name: Some(name.into()), ..Default::default() });
+}
+
+pub fn robot_arm() -> Document {
+    let mut d = Document::default();
+    param(&mut d, "base_h", "20", "height of the fixed base");
+    param(&mut d, "shoulder_h", "base_h + 60", "height of the shoulder pivot");
+    param(&mut d, "link1", "120", "upper arm, pivot to pivot");
+    param(&mut d, "link2", "100", "forearm, pivot to pivot");
+    param(&mut d, "w", "26", "link width");
+    param(&mut d, "t", "6", "link thickness");
+    param(&mut d, "pin", "6.2", "pivot hole for a 6 mm pin");
+    let base = d.add(FeatureKind::Cylinder { radius: "45".into(), height: "base_h".into(), axis: Axis::Y, position: s3([0.0; 3]), op: BodyOp::NewBody, target: None });
+    let table = d.add(FeatureKind::Cylinder { radius: "35".into(), height: "8".into(), axis: Axis::Y, position: p3("0", "base_h", "0"), op: BodyOp::NewBody, target: None });
+    let table_b = body_id(table, 0);
+    // the shoulder upright, joined onto the turntable
+    d.add(FeatureKind::Box { size: p3("w", "shoulder_h - base_h + w / 2", "8"), position: p3("0", "base_h + 4", "-8"), op: BodyOp::Join, target: Some(table_b) });
+    d.add(FeatureKind::Cylinder { radius: "pin / 2".into(), height: "40".into(), axis: Axis::Z, position: p3("0", "shoulder_h", "-20"), op: BodyOp::Cut, target: Some(table_b) });
+    let l1 = d.add(FeatureKind::RobotLink {
+        length: "link1".into(),
+        width: "w".into(),
+        thickness: "t".into(),
+        hole: "pin".into(),
+        lightening: "3".into(),
+        plane: PlaneKind::XY,
+        position: p3("0", "shoulder_h", "0"),
+        op: BodyOp::NewBody,
+        target: None,
+    });
+    let l2 = d.add(FeatureKind::RobotLink {
+        length: "link2".into(),
+        width: "w * 0.85".into(),
+        thickness: "t".into(),
+        hole: "pin".into(),
+        lightening: "2".into(),
+        plane: PlaneKind::XY,
+        position: p3("link1", "shoulder_h", "t"),
+        op: BodyOp::NewBody,
+        target: None,
+    });
+    let l2_b = body_id(l2, 0);
+    // a drive gear on the elbow: its own printed part, riding on the forearm
+    let gear = d.add(FeatureKind::Gear {
+        module: "1.5".into(),
+        teeth: "24".into(),
+        thickness: "t".into(),
+        // a little clearance: a bore exactly on the link's hole would leave coincident walls
+        bore: "pin + 0.4".into(),
+        pressure: "20".into(),
+        plane: PlaneKind::XY,
+        position: p3("link1", "shoulder_h", "2 * t"),
+        op: BodyOp::NewBody,
+        target: None,
+    });
+    // gripper pad at the wrist
+    d.add(FeatureKind::Box { size: p3("12", "30", "t"), position: p3("link1 + link2 + 10", "shoulder_h - 15", "t"), op: BodyOp::Join, target: Some(l2_b) });
+    let mount = d.add(FeatureKind::ServoMount { servo: "MG996R".into(), thickness: "3".into(), margin: "5".into(), plane: PlaneKind::XZ, position: p3("0", "0", "80"), op: BodyOp::NewBody, target: None });
+    name_body(&mut d, body_id(base, 0), "Base");
+    name_body(&mut d, table_b, "Turntable");
+    name_body(&mut d, body_id(l1, 0), "Upper arm");
+    name_body(&mut d, l2_b, "Forearm");
+    name_body(&mut d, body_id(mount, 0), "Servo mount");
+    name_body(&mut d, body_id(gear, 0), "Elbow gear");
+    let id = d.new_id();
+    d.joints.push(Joint { id, name: "Waist".into(), kind: JointKind::Revolute, parent: None, child: table_b, origin: [0.0; 3], axis: Axis::Y, value: 25.0, min: -170.0, max: 170.0 });
+    let id = d.new_id();
+    d.joints.push(Joint { id, name: "Shoulder".into(), kind: JointKind::Revolute, parent: Some(table_b), child: body_id(l1, 0), origin: [0.0, 80.0, 0.0], axis: Axis::Z, value: 35.0, min: -10.0, max: 150.0 });
+    let id = d.new_id();
+    d.joints.push(Joint { id, name: "Elbow".into(), kind: JointKind::Revolute, parent: Some(body_id(l1, 0)), child: l2_b, origin: [120.0, 80.0, 0.0], axis: Axis::Z, value: -60.0, min: -150.0, max: 150.0 });
+    let id = d.new_id();
+    d.joints.push(Joint { id, name: "Gear spin".into(), kind: JointKind::Revolute, parent: Some(l2_b), child: body_id(gear, 0), origin: [120.0, 80.0, 0.0], axis: Axis::Z, value: 0.0, min: -180.0, max: 180.0 });
+    d
+}
+
+/// An L-shaped bracket driven by parameters, with mounting holes and a servo plate.
+pub fn servo_bracket() -> Document {
+    let mut d = Document::default();
+    param(&mut d, "len", "60", "base length");
+    param(&mut d, "height", "45", "upright height");
+    param(&mut d, "t", "4", "wall thickness");
+    param(&mut d, "width", "34", "bracket width");
+    let mut sk = Sketch::new(PlaneKind::XY);
+    let pts = [[0.0, 0.0], [60.0, 0.0], [60.0, 4.0], [4.0, 4.0], [4.0, 45.0], [0.0, 45.0]].map(|p| sk.add_point(p));
+    let lines: Vec<usize> = (0..6).map(|i| sk.add_line(pts[i], pts[(i + 1) % 6])).collect();
+    sk.constraints.push(Constraint::Coincident { a: 0, b: pts[0] });
+    for (i, l) in lines.iter().enumerate() {
+        sk.constraints.push(if i % 2 == 0 { Constraint::Horizontal { line: *l } } else { Constraint::Vertical { line: *l } });
+    }
+    sk.constraints.push(Constraint::Length { line: lines[0], value: "len".into() });
+    sk.constraints.push(Constraint::Length { line: lines[1], value: "t".into() });
+    sk.constraints.push(Constraint::Length { line: lines[4], value: "t".into() });
+    sk.constraints.push(Constraint::Length { line: lines[5], value: "height".into() });
+    let s = d.add(FeatureKind::Sketch(sk));
+    let ex = d.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "width".into(), direction: ExtrudeDir::Symmetric, op: BodyOp::NewBody, target: None });
+    let b = body_id(ex, 0);
+    // two screw holes through the base
+    for z in ["-width / 4", "width / 4"] {
+        d.add(FeatureKind::Cylinder { radius: "1.7".into(), height: "t * 3".into(), axis: Axis::Y, position: p3("len - 10", "-t", z), op: BodyOp::Cut, target: Some(b) });
+    }
+    // a servo plate against the outside of the upright
+    d.add(FeatureKind::ServoMount { servo: "SG90".into(), thickness: "t".into(), margin: "4".into(), plane: PlaneKind::YZ, position: p3("t", "height + 6", "0"), op: BodyOp::NewBody, target: None });
+    name_body(&mut d, b, "L-bracket");
+    d
+}
+
+pub fn gear_pair() -> Document {
+    let mut d = Document::default();
+    param(&mut d, "m", "2", "gear module");
+    param(&mut d, "z1", "20", "pinion teeth");
+    param(&mut d, "z2", "40", "wheel teeth");
+    param(&mut d, "gap", "m * (z1 + z2) / 2", "centre distance");
+    let g1 = d.add(FeatureKind::Gear { module: "m".into(), teeth: "z1".into(), thickness: "8".into(), bore: "5".into(), pressure: "20".into(), plane: PlaneKind::XZ, position: s3([0.0; 3]), op: BodyOp::NewBody, target: None });
+    let g2 = d.add(FeatureKind::Gear { module: "m".into(), teeth: "z2".into(), thickness: "8".into(), bore: "8".into(), pressure: "20".into(), plane: PlaneKind::XZ, position: p3("gap", "0", "0"), op: BodyOp::NewBody, target: None });
+    // turn the wheel half a tooth so the teeth mesh
+    d.add(FeatureKind::Move { bodies: vec![body_id(g2, 0)], translate: s3([0.0; 3]), axis: Axis::Y, angle: "180 / z2".into(), copy: false });
+    name_body(&mut d, body_id(g1, 0), "Pinion");
+    name_body(&mut d, body_id(g2, 0), "Wheel");
+    let id = d.new_id();
+    d.joints.push(Joint { id, name: "Pinion shaft".into(), kind: JointKind::Revolute, parent: None, child: body_id(g1, 0), origin: [0.0; 3], axis: Axis::Y, value: 0.0, min: -180.0, max: 180.0 });
+    let id = d.new_id();
+    d.joints.push(Joint { id, name: "Wheel shaft".into(), kind: JointKind::Revolute, parent: None, child: body_id(g2, 0), origin: [60.0, 0.0, 0.0], axis: Axis::Y, value: 0.0, min: -180.0, max: 180.0 });
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_sample_builds_watertight_bodies() {
+        for (name, _) in SAMPLES {
+            let d = sample(name).unwrap();
+            let m = replay(&d);
+            assert!(m.errors.is_empty() && m.param_errors.is_empty(), "{name}: {:?} {:?}", m.errors, m.param_errors);
+            assert!(!m.bodies.is_empty());
+            for b in &m.bodies {
+                assert!(b.geo.is_closed_manifold(), "{name}: {} is not watertight", b.name);
+                assert!(b.geo.volume() > 0.0, "{name}: {}", b.name);
+            }
+            for j in &d.joints {
+                assert!(m.body(j.child).is_some(), "{name}: joint {} has no child body", j.name);
+            }
+            // survives a save / load
+            assert_eq!(Document::from_json(&d.to_json()).unwrap(), d);
+        }
+    }
+
+    #[test]
+    fn bracket_follows_its_parameters() {
+        let mut d = servo_bracket();
+        let v0 = replay(&d).bodies[0].geo.volume();
+        d.params[0].expr = "80".into();
+        let m = replay(&d);
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+        let v1 = m.bodies[0].geo.volume();
+        // 20 mm more base: 20 * t * width
+        assert!((v1 - v0 - 20.0 * 4.0 * 34.0).abs() < 2.0, "{v0} -> {v1}");
+    }
+}

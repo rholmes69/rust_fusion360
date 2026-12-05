@@ -1,0 +1,7 @@
+/target
+*.pdb
+.env
+settings.json
+*.tmp
+Thumbs.db
+desktop.ini
