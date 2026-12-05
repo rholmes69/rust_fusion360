@@ -356,6 +356,9 @@ impl App {
                     act = Some("Params");
                 }
                 ui.separator();
+                if ui.selectable_label(self.bom.open, "BOM & Drawing").on_hover_text("Parts list with mass and print time; CSV, Markdown and SVG drawing export").clicked() {
+                    self.bom.open = !self.bom.open;
+                }
                 if ui.selectable_label(self.print.open, "Print Check").on_hover_text("Thin walls, overhangs, bridges, bed fit and the best print orientation; 3MF export").clicked() {
                     self.print.open = !self.print.open;
                     self.print.highlight |= self.print.open;
