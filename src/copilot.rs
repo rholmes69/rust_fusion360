@@ -886,7 +886,7 @@ fn makes_new_body(k: &FeatureKind) -> bool {
         | FeatureKind::RobotLink { op, .. } => *op == BodyOp::NewBody,
         FeatureKind::Mirror { join, .. } | FeatureKind::Pattern { join, .. } => !join,
         FeatureKind::Move { copy, .. } => *copy,
-        FeatureKind::Import { .. } => true,
+        FeatureKind::Import { .. } | FeatureKind::Component { .. } => true,
         _ => false,
     }
 }
