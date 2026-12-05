@@ -321,6 +321,9 @@ impl App {
                             act = Some(k);
                         }
                     }
+                    if ui.selectable_label(self.arm.open, "Arm Generator").on_hover_text("Generate a parametric arm with a servo torque check, and solve joint angles to reach a point").clicked() {
+                        act = Some("Arm");
+                    }
                 });
                 group(ui, "ASSEMBLE", &mut |ui| {
                     if ui.button("Joint").on_hover_text("Make the selected body turn or slide").clicked() {
@@ -370,6 +373,7 @@ impl App {
                     Some("Joint") => self.add_joint(),
                     Some("Animate") => self.toggle_animation(ui.ctx()),
                     Some("Motion") => self.motion.open = !self.motion.open,
+                    Some("Arm") => self.arm.open = !self.arm.open,
                     Some("Params") => self.sel = Sel::Params,
                     Some("Library") => self.open_library(),
                     Some("Hardware") => self.hw.open = true,

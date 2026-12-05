@@ -8,6 +8,7 @@ mod examples;
 mod expr;
 mod geo;
 mod hardware;
+mod ik;
 mod io;
 mod llm;
 mod model;
@@ -27,11 +28,12 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // formforge [design.formforge] [--sample <name>] [--copilot "<prompt>"] [--copilot-model <model>]
-    //           [--pictures <a.png> <b.jpg> ...] [--print] [--motion]
+    //           [--pictures <a.png> <b.jpg> ...] [--print] [--motion] [--arm]
     //           | --export-stl <out.stl> <design.formforge>
     //           | --export-3mf <out.3mf> <design.formforge> [--lay-out]
     //           | --print-check <design.formforge>
     //           | --collisions <design.formforge>
+    //           | --generate-arm <out.formforge> [--links 120,100] [--servo MG996R] [--payload 100]
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = argv.iter().position(|a| a == "--export-stl") {
         match export_stl(&argv, i) {
@@ -41,6 +43,18 @@ fn main() -> eframe::Result<()> {
             }
             Err(e) => {
                 eprintln!("formforge --export-stl: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Some(i) = argv.iter().position(|a| a == "--generate-arm") {
+        match generate_arm_cli(&argv, i) {
+            Ok(msg) => {
+                println!("{}", msg.trim_end());
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("formforge --generate-arm: {e}");
                 std::process::exit(1);
             }
         }
@@ -65,6 +79,7 @@ fn main() -> eframe::Result<()> {
     let mut in_pictures = false;
     let mut open_print = false;
     let mut open_motion = false;
+    let mut open_arm = false;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
         if in_pictures && !a.starts_with("--") {
@@ -76,6 +91,7 @@ fn main() -> eframe::Result<()> {
             "--pictures" => in_pictures = true,
             "--print" => open_print = true,
             "--motion" => open_motion = true,
+            "--arm" => open_arm = true,
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
             "--copilot-model" => copilot_model = args.next(),
@@ -96,6 +112,7 @@ fn main() -> eframe::Result<()> {
                 a.open_pictures(&cc.egui_ctx, &pictures);
             }
             a.motion.open = open_motion;
+            a.arm.open = open_arm;
             if open_print {
                 a.print.open = true;
                 a.print.highlight = true;
@@ -103,6 +120,36 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(a))
         }),
     )
+}
+
+/// `--generate-arm out.formforge [--links 120,100] [--servo MG996R] [--payload 100]`: writes a
+/// generated arm and prints the servo torque check.
+fn generate_arm_cli(argv: &[String], i: usize) -> Result<String, String> {
+    let out = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give a .formforge path after --generate-arm")?;
+    let opt = |k: &str| argv.iter().position(|a| a == k).and_then(|j| argv.get(j + 1)).cloned();
+    let mut spec = ik::ArmSpec::default();
+    if let Some(l) = opt("--links") {
+        spec.links = l.split(',').map(|x| x.trim().parse::<f64>().map_err(|_| format!("bad link length '{x}'"))).collect::<Result<_, _>>()?;
+    }
+    if let Some(s) = opt("--servo") {
+        spec.servo = s;
+    }
+    if let Some(p) = opt("--payload") {
+        spec.payload = p.parse().map_err(|_| "bad payload")?;
+    }
+    let doc = ik::generate(&spec)?;
+    let m = model::replay(&doc);
+    if let Some(e) = m.errors.values().next() {
+        return Err(e.clone());
+    }
+    doc.save(std::path::Path::new(out))?;
+    let mut s = format!("wrote {out}: {} bodies, {} joints
+", m.bodies.len(), doc.joints.len());
+    for l in ik::torque_check(&spec, &doc, &m) {
+        s += &format!("{}: holding {:.2} kg cm, {} stall {:.1} kg cm ({:.1}x): {}
+", l.joint, l.torque, spec.servo, l.stall, l.margin(), l.verdict());
+    }
+    Ok(s)
 }
 
 /// The design named on the command line (a file, or `--sample <name>`), skipping the
