@@ -127,6 +127,8 @@ fn kind_short(k: &FeatureKind) -> &'static str {
         FeatureKind::Combine { .. } => "CB",
         FeatureKind::Import { .. } => "IM",
         FeatureKind::Component { .. } => "CP",
+        FeatureKind::Hardware { .. } => "HW",
+        FeatureKind::ScrewHole { .. } => "SH",
     }
 }
 
@@ -135,6 +137,7 @@ fn kind_color(k: &FeatureKind) -> Color32 {
         FeatureKind::Sketch(_) => Color32::from_rgb(120, 180, 250),
         FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } => Color32::from_rgb(250, 170, 80),
         FeatureKind::Gear { .. } | FeatureKind::ServoMount { .. } | FeatureKind::RobotLink { .. } => Color32::from_rgb(130, 220, 150),
+        FeatureKind::Hardware { .. } | FeatureKind::ScrewHole { .. } => Color32::from_rgb(240, 200, 110),
         FeatureKind::Move { .. } | FeatureKind::Pattern { .. } | FeatureKind::Mirror { .. } | FeatureKind::Combine { .. } => Color32::from_rgb(200, 150, 240),
         _ => Color32::from_rgb(220, 220, 220),
     }
@@ -251,7 +254,7 @@ impl App {
 
     pub(super) fn ribbon(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 6))).show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if self.sketch.is_some() {
                     ui.label(RichText::new("SKETCH").strong().color(Color32::from_rgb(255, 210, 90)));
                     ui.separator();
@@ -321,6 +324,12 @@ impl App {
                     }
                 });
                 group(ui, "INSERT", &mut |ui| {
+                    if ui.button("Hardware").on_hover_text("Screws, nuts, washers, standoffs, bearings, shafts, servos and horns").clicked() {
+                        act = Some("Hardware");
+                    }
+                    if ui.button("Screw Hole").on_hover_text("Clearance, tapped, counterbored or heat-set insert hole in the selected body").clicked() {
+                        act = Some("ScrewHole");
+                    }
                     if ui.button("Library").on_hover_text("Insert a saved part, or save this design as one").clicked() {
                         act = Some("Library");
                     }
@@ -344,6 +353,8 @@ impl App {
                     Some("Animate") => self.toggle_animation(ui.ctx()),
                     Some("Params") => self.sel = Sel::Params,
                     Some("Library") => self.open_library(),
+                    Some("Hardware") => self.hw.open = true,
+                    Some("ScrewHole") => self.add_screw_hole(),
                     _ => {}
                 }
             });
@@ -1032,6 +1043,77 @@ impl App {
                 });
                 row(ui, "Scale", |ui| {
                     expr_edit(ui, scale, &vars);
+                });
+            }
+            FeatureKind::Hardware { part, size, length, plane, position, op, target } => {
+                row(ui, "Part", |ui| {
+                    egui::ComboBox::from_id_salt("hwpart").selected_text(part.as_str()).show_ui(ui, |ui| {
+                        for p in crate::hardware::PARTS {
+                            if ui.selectable_label(part == p, p).clicked() && part != p {
+                                *part = p.to_string();
+                                *size = crate::hardware::sizes(p)[0].to_string();
+                            }
+                        }
+                    });
+                });
+                row(ui, "Size", |ui| {
+                    egui::ComboBox::from_id_salt("hwsize2").selected_text(size.as_str()).show_ui(ui, |ui| {
+                        for s in crate::hardware::sizes(part) {
+                            ui.selectable_value(size, s.to_string(), s);
+                        }
+                    });
+                });
+                if crate::hardware::has_length(part) {
+                    row(ui, "Length", |ui| {
+                        expr_edit(ui, length, &vars);
+                    });
+                }
+                row(ui, "Plane", |ui| plane_combo(ui, "hwplane", plane));
+                xyz(ui, "Position", position, &vars);
+                ui.label(RichText::new(match part.as_str() {
+                    "Screw" => "The head sits on the position; the shank goes down.",
+                    "Servo" => "The mounting tabs sit on the position; the body hangs below.",
+                    _ => "The part sits on the position, going up.",
+                }).weak());
+                op_edit(ui, "hw", op, target, &bodies);
+            }
+            FeatureKind::ScrewHole { size, fit, depth, plane, position, target } => {
+                row(ui, "Screw", |ui| {
+                    egui::ComboBox::from_id_salt("shsize").selected_text(size.as_str()).show_ui(ui, |ui| {
+                        for m in crate::hardware::METRIC {
+                            ui.selectable_value(size, m.name.to_string(), m.name);
+                        }
+                    });
+                });
+                row(ui, "Fit", |ui| {
+                    egui::ComboBox::from_id_salt("shfit").selected_text(fit.label()).show_ui(ui, |ui| {
+                        for f in crate::hardware::HoleFit::ALL {
+                            ui.selectable_value(fit, f, f.label());
+                        }
+                    });
+                });
+                if let Some(m) = crate::hardware::metric(size) {
+                    let d = match fit {
+                        crate::hardware::HoleFit::Clearance | crate::hardware::HoleFit::Counterbore => m.clearance,
+                        crate::hardware::HoleFit::Tapped => m.tap,
+                        crate::hardware::HoleFit::HeatSet => m.insert_d,
+                    };
+                    ui.label(RichText::new(format!("Hole {d} mm{}", if *fit == crate::hardware::HoleFit::Counterbore { format!(", counterbore {} mm", m.head_d + 0.6) } else { String::new() })).weak());
+                }
+                row(ui, "Depth", |ui| {
+                    expr_edit(ui, depth, &vars);
+                });
+                row(ui, "Plane", |ui| plane_combo(ui, "shplane", plane));
+                xyz(ui, "Position", position, &vars);
+                ui.label(RichText::new("The hole starts at the position and cuts down into the body.").weak());
+                row(ui, "Body", |ui| {
+                    let label = target.and_then(|t| bodies.iter().find(|b| b.0 == t)).map(|b| b.1.clone()).unwrap_or_else(|| "Any it touches".into());
+                    egui::ComboBox::from_id_salt("shbody").selected_text(label).show_ui(ui, |ui| {
+                        ui.selectable_value(target, None, "Any it touches");
+                        for (id, n) in &bodies {
+                            ui.selectable_value(target, Some(*id), n);
+                        }
+                    });
                 });
             }
             FeatureKind::Component { part, design, values, only, position } => {

@@ -225,6 +225,10 @@ impl Placement {
     pub fn normal(&self) -> DVec3 {
         DVec3::from(self.plane.frame().2)
     }
+    /// The same placement moved `du` along the plane's u axis.
+    pub fn shifted(&self, du: f64) -> Placement {
+        Placement { plane: self.plane, origin: self.origin + DVec3::from(self.plane.frame().0) * du }
+    }
 }
 
 /// Makes the surface face outwards (positive volume).

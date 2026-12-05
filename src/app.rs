@@ -1,6 +1,7 @@
 //! The FormForge window: ribbon, browser, viewport, properties and timeline.
 
 mod copilot_ui;
+mod hardware_ui;
 mod panels;
 mod sketch_ui;
 mod store_ui;
@@ -71,6 +72,7 @@ pub struct App {
     pub copilot: copilot_ui::CopilotState,
     last_title: String,
     pub files: store_ui::StoreState,
+    pub hw: hardware_ui::HardwareState,
 }
 
 impl App {
@@ -110,6 +112,7 @@ impl App {
             copilot: copilot_ui::CopilotState::new(&cc.egui_ctx),
             last_title: String::new(),
             files: store_ui::StoreState::new(crate::store::Store::user()),
+            hw: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -680,6 +683,7 @@ impl eframe::App for App {
         self.confirm_window(ctx);
         self.versions_window(ctx);
         self.library_window(ctx);
+        self.hardware_window(ctx);
         self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {

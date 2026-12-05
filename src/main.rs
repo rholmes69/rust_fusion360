@@ -7,6 +7,7 @@ mod csg;
 mod examples;
 mod expr;
 mod geo;
+mod hardware;
 mod io;
 mod llm;
 mod model;
