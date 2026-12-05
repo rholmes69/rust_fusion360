@@ -18,6 +18,8 @@ pub const ACTIONS: &[&str] = &[
     "rename",
     "set_color",
     "set_material",
+    "fillet",
+    "chamfer",
     "hide",
     "show",
     "suppress",
@@ -173,6 +175,8 @@ Each command is an object with "action" plus only the fields it needs:
 - delete: target (feature or body).   rename: target, name.   suppress: target, value true/false.
 - set_color: target (body), color (a name like "red", "#ff8800" or [r,g,b]).
 - set_material: target (body), value = PLA | PETG | ABS | Nylon | Aluminium 6061 | Steel.
+- fillet / chamfer: round or bevel the edges of a Box or plate: target (body), value (size in mm), params edges =
+  corners (the edges along the height or thickness; default) | top | bottom | both (top and bottom) | all.
 - hide / show: target (body).
 - add_joint: name, type revolute | slider, target (the moving child body), params parent (body or "ground"),
   origin [x,y,z], axis X|Y|Z, min, max, value.
@@ -202,6 +206,7 @@ pub fn system_prompt_compact(scene: &str) -> String {
 Answer ONLY JSON: {{"reply": "...", "commands": [...]}}. Actions:
 add (type, name, params, op new|join|cut|intersect, target), edit (target, params), set_parameter (name, value),
 delete/hide/show (target), rename (target, name), set_color (target, color), set_material (target, value),
+fillet/chamfer (target, value size, params edges corners|top|bottom|both|all; Box or plate only),
 add_joint (name, type revolute|slider, target child, params parent origin axis min max), set_joint (target, value),
 plate (params shape rect|circle, plane top|front|side, center [u,v], width, height, radius, thickness, holes), undo, chat.
 Types: Box (size [x,y,z], position = bottom centre), Cylinder/Hole (diameter, height/depth, axis, position = base centre),
@@ -721,7 +726,7 @@ fn make_feature(doc: &Document, b: &Batch, c: &Command, kind: &str, p: &mut P) -
                 Some(v) => vec3_of(v).ok_or("size should be [x, y, z]")?,
                 None => [p.expr(&["width", "x", "length"], "40")?, p.expr(&["height", "y"], "20")?, p.expr(&["depth", "z"], "30")?],
             };
-            FeatureKind::Box { size, position: p.vec3(&["position", "center", "centre", "at", "pos"], zero)?, op, target }
+            FeatureKind::Box { size, position: p.vec3(&["position", "center", "centre", "at", "pos"], zero)?, op, target, edges: Default::default() }
         }
         "Cylinder" | "Hole" => {
             let radius = p.radius(if kind == "Hole" { "2.5" } else { "15" })?;
@@ -993,7 +998,7 @@ fn make_plate(doc: &mut Document, b: &mut Batch, c: &Command, log: &mut Vec<LogL
         log.push(warn(format!("plate: ignored unknown parameter '{k}'")));
     }
     let sid = doc.add(FeatureKind::Sketch(sk));
-    let kind = FeatureKind::Extrude { sketch: sid, profiles: None, distance: thickness, direction, op, target };
+    let kind = FeatureKind::Extrude { sketch: sid, profiles: None, distance: thickness, direction, op, target, edges: Default::default() };
     let makes = makes_new_body(&kind);
     let fid = doc.add(kind);
     if let Some(n) = &c.name {
@@ -1030,7 +1035,11 @@ fn edit_feature(doc: &mut Document, b: &mut Batch, c: &Command, log: &mut Vec<Lo
     }
     let mut p = P::new(&cur);
     let edit_cmd = Command { op: c.op.clone(), ..Default::default() };
-    let kind = make_feature(doc, b, &edit_cmd, &kind_name, &mut p)?;
+    let mut kind = make_feature(doc, b, &edit_cmd, &kind_name, &mut p)?;
+    // rounded edges are set by fillet / chamfer, not by edit: keep them
+    if let (FeatureKind::Box { edges: old, .. }, FeatureKind::Box { edges, .. }) = (&f.kind, &mut kind) {
+        *edges = old.clone();
+    }
     for k in new.keys() {
         if !p.used.contains(k) && k != "target" {
             log.push(warn(format!("{}: ignored unknown parameter '{k}'", f.name)));
@@ -1063,7 +1072,7 @@ fn current_params(_doc: &Document, b: &Batch, k: &FeatureKind) -> Option<Map<Str
     };
     let mut m = Map::new();
     match k {
-        FeatureKind::Box { size, position, op, target } => {
+        FeatureKind::Box { size, position, op, target, .. } => {
             m.insert("__type".into(), json!("Box"));
             m.insert("size".into(), v3(size));
             m.insert("position".into(), v3(position));
@@ -1312,6 +1321,40 @@ fn apply_inner(doc: &mut Document, b: &mut Batch, c: &Command, log: &mut Vec<Log
             appearance(doc, id).material = i;
             log.push(ok(format!("{} is {}", body_label(b, id), MATERIALS[i].0)));
         }
+        "fillet" | "chamfer" | "round" | "bevel" | "round_edges" => {
+            let name = c.target.clone().or_else(|| c.name.clone()).unwrap_or_else(|| "selected".into());
+            let fid = resolve_feature(doc, b, &name).ok_or_else(|| format!("there is no body or feature called '{name}'"))?;
+            let params = merged_params(c);
+            let mut p = P::new(&params);
+            let size = c.value.as_ref().or_else(|| p.get(&["radius", "size", "distance", "value", "r", "d"])).and_then(expr_of).ok_or("needs a size (value, in mm)")?;
+            let which = p.get(&["edges", "edge", "where", "which"]).and_then(|v| v.as_str().map(|s| s.to_ascii_lowercase())).unwrap_or_else(|| "corners".into());
+            let bevel = matches!(action.as_str(), "chamfer" | "bevel") || p.get(&["kind", "style"]).and_then(|v| v.as_str()).is_some_and(|s| s.to_ascii_lowercase().starts_with("cham") || s.to_ascii_lowercase().starts_with("bev"));
+            let f = doc.feature_mut(fid).ok_or("the feature is gone")?;
+            let fname = f.name.clone();
+            let edges = match &mut f.kind {
+                FeatureKind::Box { edges, .. } | FeatureKind::Extrude { edges, .. } => edges,
+                k => return Err(format!("{fname} is a {}; only boxes and sketched plates (extrudes) can be rounded", k.type_name())),
+            };
+            let (corner, top, bottom) = match which.as_str() {
+                "top" => (false, true, false),
+                "bottom" => (false, false, true),
+                "both" | "top_bottom" | "top and bottom" | "faces" => (false, true, true),
+                "all" | "every" | "everything" => (true, true, true),
+                _ => (true, false, false),
+            };
+            if corner {
+                edges.corner = size.clone();
+                edges.corner_chamfer = bevel;
+            }
+            if top || bottom {
+                edges.edge = size.clone();
+                edges.edge_chamfer = bevel;
+                edges.top = top;
+                edges.bottom = bottom;
+            }
+            b.touched.push(fid);
+            log.push(ok(format!("{} the {which} of {fname} by {size} mm", if bevel { "bevelled" } else { "rounded" })));
+        }
         "hide" | "show" => {
             let id = need_body(doc, b, c)?;
             appearance(doc, id).visible = action == "show";
@@ -1558,6 +1601,32 @@ mod tests {
 
     fn errors(log: &[LogLine]) -> Vec<&LogLine> {
         log.iter().filter(|l| l.level != Level::Ok).collect()
+    }
+
+    #[test]
+    fn fillet_and_chamfer_actions() {
+        let mut doc = Document::default();
+        let (_, log) = run(
+            &mut doc,
+            r#"{"reply":"ok","commands":[
+              {"action":"add","type":"Box","name":"Plate","params":{"size":[60,4,40],"position":[0,0,0]}},
+              {"action":"fillet","target":"Plate","value":5},
+              {"action":"chamfer","target":"Plate","value":1,"params":{"edges":"top"}},
+              {"action":"edit","target":"Plate","params":{"size":[80,4,40]}}]}"#,
+        );
+        assert!(errors(&log).is_empty(), "{log:?}");
+        let FeatureKind::Box { edges, size, .. } = &doc.features[0].kind else { panic!() };
+        assert_eq!(size[0], "80");
+        assert_eq!((edges.corner.as_str(), edges.corner_chamfer), ("5", false));
+        assert_eq!((edges.edge.as_str(), edges.edge_chamfer, edges.top, edges.bottom), ("1", true, true, false));
+        let m = model::replay(&doc);
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+        let g = &m.bodies[0].geo;
+        assert!(g.is_closed_manifold());
+        assert!((g.volume() as f64) < 80.0 * 4.0 * 40.0);
+        // a cylinder can't be filleted
+        let (_, log) = run(&mut doc, r#"{"reply":"","commands":[{"action":"add","type":"Cylinder","name":"Pin","params":{"radius":3,"height":10}},{"action":"fillet","target":"Pin","value":1}]}"#);
+        assert_eq!(errors(&log).len(), 1, "{log:?}");
     }
 
     #[test]

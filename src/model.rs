@@ -131,6 +131,8 @@ pub enum FeatureKind {
         op: BodyOp,
         #[serde(default)]
         target: Option<BodyId>,
+        #[serde(default, skip_serializing_if = "Edges::is_default")]
+        edges: Edges,
     },
     Revolve {
         sketch: FeatureId,
@@ -144,7 +146,16 @@ pub enum FeatureKind {
         #[serde(default)]
         target: Option<BodyId>,
     },
-    Box { size: [String; 3], position: [String; 3], #[serde(default)] op: BodyOp, #[serde(default)] target: Option<BodyId> },
+    Box {
+        size: [String; 3],
+        position: [String; 3],
+        #[serde(default)]
+        op: BodyOp,
+        #[serde(default)]
+        target: Option<BodyId>,
+        #[serde(default, skip_serializing_if = "Edges::is_default")]
+        edges: Edges,
+    },
     Cylinder { radius: String, height: String, #[serde(default)] axis: Axis, position: [String; 3], #[serde(default)] op: BodyOp, #[serde(default)] target: Option<BodyId> },
     Sphere { radius: String, position: [String; 3], #[serde(default)] op: BodyOp, #[serde(default)] target: Option<BodyId> },
     Torus { major: String, minor: String, #[serde(default)] axis: Axis, position: [String; 3], #[serde(default)] op: BodyOp, #[serde(default)] target: Option<BodyId> },
@@ -263,6 +274,33 @@ impl FeatureKind {
             FeatureKind::Extrude { sketch, .. } | FeatureKind::Revolve { sketch, .. } => Some(*sketch),
             _ => None,
         }
+    }
+}
+
+/// Rounded or bevelled edges of an extrude or a box.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edges {
+    /// Size of the round (radius) or bevel on the profile corners: the edges that run
+    /// along the extrude direction. "0" = sharp.
+    pub corner: String,
+    pub corner_chamfer: bool,
+    /// Size of the round or bevel on the edges around the top and/or bottom face.
+    pub edge: String,
+    pub edge_chamfer: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+impl Default for Edges {
+    fn default() -> Self {
+        Edges { corner: "0".into(), corner_chamfer: false, edge: "0".into(), edge_chamfer: false, top: true, bottom: false }
+    }
+}
+
+impl Edges {
+    pub fn is_default(&self) -> bool {
+        *self == Edges::default()
     }
 }
 
@@ -690,6 +728,17 @@ fn combine_new(m: &mut Model, f: &Feature, geo: Geo, op: BodyOp, target: Option<
     Ok(())
 }
 
+/// A prism with the feature's rounded or bevelled edges.
+fn edged_prism(m: &Model, p: &Profile, at: &Placement, w0: f64, w1: f64, e: &Edges) -> Result<Geo, String> {
+    let r = ev(m, &e.corner, "corner size")?;
+    let s = ev(m, &e.edge, "edge size")?;
+    if r < 0.0 || s < 0.0 {
+        return Err("edge sizes can't be negative".into());
+    }
+    let p = if r > 0.0 { solid::round_profile(p, r, e.corner_chamfer) } else { p.clone() };
+    solid::prism_edged(&p, at, w0, w1, s, e.edge_chamfer, e.top, e.bottom)
+}
+
 fn chosen_profiles(ss: &SolvedSketch, sel: &Option<Vec<usize>>) -> Result<Vec<Profile>, String> {
     if ss.profiles.is_empty() {
         return Err("the sketch has no closed profile".into());
@@ -738,7 +787,7 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
                 return Err(e);
             }
         }
-        FeatureKind::Extrude { sketch, profiles, distance, direction, op, target } => {
+        FeatureKind::Extrude { sketch, profiles, distance, direction, op, target, edges } => {
             let ss = m.sketches.get(sketch).cloned().ok_or("its sketch is missing or after it in the timeline")?;
             let d = ev(m, distance, "distance")?;
             if d.abs() < 1e-9 {
@@ -752,7 +801,7 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
             let at = Placement::new(ss.sketch.plane, ss.offset);
             let mut geo = Geo::default();
             for p in chosen_profiles(&ss, profiles)? {
-                geo.merge(&solid::prism(&p, &at, w0, w1));
+                geo.merge(&edged_prism(m, &p, &at, w0, w1, edges)?);
             }
             combine_new(m, f, geo, *op, *target)?;
         }
@@ -777,13 +826,20 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
             }
             combine_new(m, f, geo, *op, *target)?;
         }
-        FeatureKind::Box { size, position, op, target } => {
+        FeatureKind::Box { size, position, op, target, edges } => {
             let sz = ev3(m, size, "size")?;
             if sz.min_element() <= 0.0 {
                 return Err("every box size must be more than 0".into());
             }
             let p = ev3(m, position, "position")?;
-            let g = prims::make_box(sz, p + Vec3::Y * sz.y / 2.0, 1);
+            let g = if edges.is_default() {
+                prims::make_box(sz, p + Vec3::Y * sz.y / 2.0, 1)
+            } else {
+                // a rectangle on the top plane, pushed up by the height
+                let (hx, hz) = (sz.x as f64 / 2.0, sz.z as f64 / 2.0);
+                let rect = Profile { outer: vec![[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]], holes: vec![], depth: 0 };
+                edged_prism(m, &rect, &Placement::at(PlaneKind::XZ, p.as_dvec3().to_array()), 0.0, sz.y as f64, edges)?
+            };
             combine_new(m, f, g, *op, *target)?;
         }
         FeatureKind::Cylinder { radius, height, axis, position, op, target } => {
@@ -1080,7 +1136,7 @@ mod tests {
         sk.constraints.push(Constraint::Length { line: l[0], value: "w".into() });
         sk.constraints.push(Constraint::Length { line: l[1], value: "20".into() });
         let s = d.add(FeatureKind::Sketch(sk));
-        d.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "t".into(), direction: ExtrudeDir::OneSide, op: BodyOp::NewBody, target: None });
+        d.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "t".into(), direction: ExtrudeDir::OneSide, op: BodyOp::NewBody, target: None, edges: Default::default() });
         (d, s)
     }
 
@@ -1103,7 +1159,7 @@ mod tests {
     fn cut_a_hole_and_join_a_boss() {
         let (mut d, _) = plate_doc();
         d.add(FeatureKind::Cylinder { radius: "3".into(), height: "10".into(), axis: Axis::Y, position: s3([20.0, -2.0, -10.0]), op: BodyOp::Cut, target: None });
-        d.add(FeatureKind::Box { size: s3([5.0, 5.0, 5.0]), position: s3([5.0, 3.0, -5.0]), op: BodyOp::Join, target: None });
+        d.add(FeatureKind::Box { size: s3([5.0, 5.0, 5.0]), position: s3([5.0, 3.0, -5.0]), op: BodyOp::Join, target: None, edges: Default::default() });
         let m = replay(&d);
         assert!(m.errors.is_empty(), "{:?}", m.errors);
         assert_eq!(m.bodies.len(), 1);
@@ -1118,7 +1174,7 @@ mod tests {
     #[test]
     fn rollback_marker_and_suppress() {
         let (mut d, _) = plate_doc();
-        d.add(FeatureKind::Box { size: s3([5.0, 5.0, 5.0]), position: s3([100.0, 0.0, 0.0]), op: BodyOp::NewBody, target: None });
+        d.add(FeatureKind::Box { size: s3([5.0, 5.0, 5.0]), position: s3([100.0, 0.0, 0.0]), op: BodyOp::NewBody, target: None, edges: Default::default() });
         assert_eq!(replay(&d).bodies.len(), 2);
         d.marker = Some(2);
         assert_eq!(replay(&d).bodies.len(), 1);
@@ -1134,7 +1190,7 @@ mod tests {
     #[test]
     fn errors_stay_on_their_feature() {
         let (mut d, _) = plate_doc();
-        let bad = d.add(FeatureKind::Box { size: [s(5.0), "oops".into(), s(5.0)], position: s3([0.0; 3]), op: BodyOp::NewBody, target: None });
+        let bad = d.add(FeatureKind::Box { size: [s(5.0), "oops".into(), s(5.0)], position: s3([0.0; 3]), op: BodyOp::NewBody, target: None, edges: Default::default() });
         let good = d.add(FeatureKind::Sphere { radius: "2".into(), position: s3([0.0, 50.0, 0.0]), op: BodyOp::NewBody, target: None });
         let m = replay(&d);
         assert!(m.errors[&bad].contains("oops"));
@@ -1152,7 +1208,7 @@ mod tests {
     #[test]
     fn pattern_mirror_move_and_combine() {
         let mut d = Document::default();
-        let b = d.add(FeatureKind::Box { size: s3([2.0, 2.0, 2.0]), position: s3([5.0, 0.0, 0.0]), op: BodyOp::NewBody, target: None });
+        let b = d.add(FeatureKind::Box { size: s3([2.0, 2.0, 2.0]), position: s3([5.0, 0.0, 0.0]), op: BodyOp::NewBody, target: None, edges: Default::default() });
         let bid = body_id(b, 0);
         d.add(FeatureKind::Pattern { body: bid, kind: PatternKind::Circular { axis: Axis::Y, center: s3([0.0; 3]), angle: "360".into() }, count: "4".into(), join: false });
         let m = replay(&d);

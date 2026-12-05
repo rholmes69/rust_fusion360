@@ -439,7 +439,7 @@ impl App {
             self.status = "Extrude needs a sketch with a closed profile. Click Create Sketch first.".into();
             return;
         };
-        let id = self.doc.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "10".into(), direction: ExtrudeDir::OneSide, op: BodyOp::NewBody, target: None });
+        let id = self.doc.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "10".into(), direction: ExtrudeDir::OneSide, op: BodyOp::NewBody, target: None, edges: Default::default() });
         self.select_new(id, "Extrude added. Set the distance and operation on the right.");
     }
 
@@ -460,7 +460,7 @@ impl App {
     pub fn add_primitive(&mut self, which: &str) {
         let z = model::s3([0.0; 3]);
         let kind = match which {
-            "Box" => FeatureKind::Box { size: model::s3([40.0, 20.0, 30.0]), position: z, op: BodyOp::NewBody, target: None },
+            "Box" => FeatureKind::Box { size: model::s3([40.0, 20.0, 30.0]), position: z, op: BodyOp::NewBody, target: None, edges: Default::default() },
             "Cylinder" => FeatureKind::Cylinder { radius: "15".into(), height: "30".into(), axis: Axis::Y, position: z, op: BodyOp::NewBody, target: None },
             "Sphere" => FeatureKind::Sphere { radius: "15".into(), position: model::s3([0.0, 15.0, 0.0]), op: BodyOp::NewBody, target: None },
             _ => FeatureKind::Torus { major: "20".into(), minor: "5".into(), axis: Axis::Y, position: model::s3([0.0, 5.0, 0.0]), op: BodyOp::NewBody, target: None },

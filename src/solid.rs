@@ -290,6 +290,198 @@ pub fn prism(p: &Profile, at: &Placement, w0: f64, w1: f64) -> Geo {
     outward(g)
 }
 
+fn sub(a: V2, b: V2) -> V2 {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn len2(a: V2) -> f64 {
+    (a[0] * a[0] + a[1] * a[1]).sqrt()
+}
+fn unit2(a: V2) -> V2 {
+    let l = len2(a).max(1e-12);
+    [a[0] / l, a[1] / l]
+}
+
+/// Rounds (`chamfer` false) or bevels every sharp corner of a closed loop. Corners that
+/// turn by less than 15 degrees (the segments of circles and arcs) are left alone. The
+/// radius is reduced where an edge is too short to hold it.
+pub fn round_loop(l: &[V2], r: f64, chamfer: bool) -> Vec<V2> {
+    let n = l.len();
+    if n < 3 || r <= 0.0 {
+        return l.to_vec();
+    }
+    let mut out = Vec::with_capacity(n * 4);
+    for i in 0..n {
+        let (a, c, b) = (l[(i + n - 1) % n], l[i], l[(i + 1) % n]);
+        let (u1, u2) = (unit2(sub(a, c)), unit2(sub(b, c)));
+        let cos = (u1[0] * u2[0] + u1[1] * u2[1]).clamp(-1.0, 1.0);
+        let theta = cos.acos(); // the angle inside the corner, between the two edges
+        if theta > std::f64::consts::PI - 15f64.to_radians() || theta < 1e-3 {
+            out.push(c);
+            continue;
+        }
+        let half = theta / 2.0;
+        let tmax = 0.5 * len2(sub(a, c)).min(len2(sub(b, c)));
+        let t = (r / half.tan()).min(tmax);
+        let t1 = [c[0] + u1[0] * t, c[1] + u1[1] * t];
+        let t2 = [c[0] + u2[0] * t, c[1] + u2[1] * t];
+        if chamfer {
+            out.push(t1);
+            out.push(t2);
+            continue;
+        }
+        let re = t * half.tan();
+        let bis = unit2([u1[0] + u2[0], u1[1] + u2[1]]);
+        let d = re / half.sin();
+        let o = [c[0] + bis[0] * d, c[1] + bis[1] * d];
+        let a1 = (t1[1] - o[1]).atan2(t1[0] - o[0]);
+        let a2 = (t2[1] - o[1]).atan2(t2[0] - o[0]);
+        let mut da = a2 - a1;
+        while da > std::f64::consts::PI {
+            da -= std::f64::consts::TAU;
+        }
+        while da < -std::f64::consts::PI {
+            da += std::f64::consts::TAU;
+        }
+        let segs = ((da.abs() / 10f64.to_radians()).ceil() as usize).max(2);
+        for k in 0..=segs {
+            let a = a1 + da * k as f64 / segs as f64;
+            out.push([o[0] + re * a.cos(), o[1] + re * a.sin()]);
+        }
+    }
+    out
+}
+
+/// A profile with its corners rounded or bevelled (outer loop and holes).
+pub fn round_profile(p: &Profile, r: f64, chamfer: bool) -> Profile {
+    Profile { outer: round_loop(&p.outer, r, chamfer), holes: p.holes.iter().map(|h| round_loop(h, r, chamfer)).collect(), depth: p.depth }
+}
+
+/// Moves every vertex of a loop by `d` to its left (mitred corners, same vertex count).
+/// For a counter-clockwise outer loop and clockwise holes this shrinks the material.
+fn offset_left(l: &[V2], d: f64) -> Vec<V2> {
+    let n = l.len();
+    (0..n)
+        .map(|i| {
+            let (a, c, b) = (l[(i + n - 1) % n], l[i], l[(i + 1) % n]);
+            let e1 = unit2(sub(c, a));
+            let e2 = unit2(sub(b, c));
+            let (n1, n2) = ([-e1[1], e1[0]], [-e2[1], e2[0]]);
+            let den = (1.0 + n1[0] * n2[0] + n1[1] * n2[1]).max(0.25);
+            [c[0] + (n1[0] + n2[0]) / den * d, c[1] + (n1[1] + n2[1]) / den * d]
+        })
+        .collect()
+}
+
+/// Extrudes a profile from `w0` to `w1` with its top and/or bottom edges rounded or
+/// bevelled by `e`. Each ring of the side wall is the profile shrunk by an inset.
+#[allow(clippy::too_many_arguments)]
+pub fn prism_edged(p: &Profile, at: &Placement, w0: f64, w1: f64, e: f64, chamfer: bool, top: bool, bottom: bool) -> Result<Geo, String> {
+    let (w0, w1) = (w0.min(w1), w0.max(w1));
+    let sides = top as usize + bottom as usize;
+    if e <= 0.0 || sides == 0 {
+        return Ok(prism(p, at, w0, w1));
+    }
+    if e * sides as f64 > (w1 - w0) + 1e-9 {
+        return Err(format!("the edge size {} is too big for a {} mm thick solid", expr_fmt(e), expr_fmt(w1 - w0)));
+    }
+    let mut outer = p.outer.clone();
+    if area(&outer) < 0.0 {
+        outer.reverse();
+    }
+    let holes: Vec<Vec<V2>> = p
+        .holes
+        .iter()
+        .filter(|h| h.len() >= 3)
+        .map(|h| {
+            let mut h = h.clone();
+            if area(&h) > 0.0 {
+                h.reverse();
+            }
+            h
+        })
+        .collect();
+    let mut loops = vec![outer];
+    loops.extend(holes);
+    // (inset, height) from the bottom to the top
+    let k = if chamfer { 1 } else { 6 };
+    let mut rings: Vec<(f64, f64)> = vec![];
+    let q = std::f64::consts::FRAC_PI_2;
+    if bottom {
+        for i in 0..=k {
+            let a = q * i as f64 / k as f64;
+            rings.push(if chamfer { (e * (1.0 - i as f64), w0 + e * i as f64) } else { (e * (1.0 - a.sin()), w0 + e * (1.0 - a.cos())) });
+        }
+    } else {
+        rings.push((0.0, w0));
+    }
+    if top {
+        for i in 0..=k {
+            let a = q * i as f64 / k as f64;
+            rings.push(if chamfer { (e * i as f64, w1 - e + e * i as f64) } else { (e * (1.0 - a.cos()), w1 - e + e * a.sin()) });
+        }
+    } else {
+        rings.push((0.0, w1));
+    }
+    rings.dedup_by(|b, a| (a.1 - b.1).abs() < 1e-9 && (a.0 - b.0).abs() < 1e-9);
+    // every inset ring must keep its shape: no edge may flip
+    let mut ring_loops: Vec<Vec<Vec<V2>>> = vec![];
+    for &(inset, _) in &rings {
+        let rl: Vec<Vec<V2>> = loops.iter().map(|l| if inset > 0.0 { offset_left(l, inset) } else { l.clone() }).collect();
+        for (o, l) in rl.iter().zip(&loops) {
+            let m = l.len();
+            for i in 0..m {
+                let (d0, d1) = (sub(l[(i + 1) % m], l[i]), sub(o[(i + 1) % m], o[i]));
+                if d0[0] * d1[0] + d0[1] * d1[1] <= 0.0 {
+                    return Err(format!("the edge size {} is too big for this profile (a short edge or narrow gap)", expr_fmt(e)));
+                }
+            }
+        }
+        ring_loops.push(rl);
+    }
+    let total: usize = loops.iter().map(|l| l.len()).sum();
+    let mut g = Geo::default();
+    for (rl, &(_, w)) in ring_loops.iter().zip(&rings) {
+        for l in rl {
+            for q in l {
+                g.add_point(at.world(*q, w));
+            }
+        }
+    }
+    let idx = |ring: usize, i: usize| (ring * total + i) as u32;
+    for r in 0..rings.len() - 1 {
+        let mut base = 0;
+        for l in &loops {
+            let n = l.len();
+            for i in 0..n {
+                let (a, b) = (base + i, base + (i + 1) % n);
+                g.add_poly(vec![idx(r, a), idx(r, b), idx(r + 1, b), idx(r + 1, a)]);
+            }
+            base += n;
+        }
+    }
+    let cap = |ring: usize, g: &mut Geo, up: bool| {
+        let rl = &ring_loops[ring];
+        let mut all = rl[0].clone();
+        for h in &rl[1..] {
+            all.extend_from_slice(h);
+        }
+        for part in convex_parts(&all, &triangulate(&rl[0], &rl[1..].to_vec())) {
+            if up {
+                g.add_poly(part.iter().map(|&i| idx(ring, i)).collect());
+            } else {
+                g.add_poly(part.iter().rev().map(|&i| idx(ring, i)).collect());
+            }
+        }
+    };
+    cap(rings.len() - 1, &mut g, true);
+    cap(0, &mut g, false);
+    Ok(outward(g))
+}
+
+fn expr_fmt(v: f64) -> String {
+    crate::expr::fmt(v)
+}
+
 /// Revolves a profile around an axis in the sketch plane (`axis_p` + t * `axis_d`)
 /// by `angle` degrees. The profile must stay on one side of the axis.
 pub fn revolve(p: &Profile, at: &Placement, axis_p: V2, axis_d: V2, angle: f64) -> Result<Geo, String> {
@@ -584,6 +776,49 @@ mod tests {
 
     fn square(c: V2, s: f64) -> Vec<V2> {
         rect(c, s, s, false)
+    }
+
+    fn sq_profile(s: f64) -> Profile {
+        Profile { outer: square([0.0, 0.0], s), holes: vec![], depth: 0 }
+    }
+
+    #[test]
+    fn rounded_and_bevelled_corners_have_the_right_area() {
+        let r = round_profile(&sq_profile(20.0), 5.0, false);
+        let want = 400.0 - (4.0 - std::f64::consts::PI) * 25.0;
+        assert!((area(&r.outer) - want).abs() < 0.5, "fillet area {} vs {want}", area(&r.outer));
+        let c = round_profile(&sq_profile(20.0), 5.0, true);
+        assert!((area(&c.outer) - 350.0).abs() < 1e-9, "chamfer area {}", area(&c.outer));
+        // too big a radius is reduced to fit the edges (half of each edge)
+        let big = round_profile(&sq_profile(20.0), 50.0, false);
+        assert!((area(&big.outer) - std::f64::consts::PI * 100.0).abs() < 2.0, "{}", area(&big.outer));
+        // a circle's segments are not touched
+        let circle = ccw_circle([0.0, 0.0], 10.0, false);
+        assert_eq!(round_loop(&circle, 2.0, false).len(), circle.len());
+    }
+
+    #[test]
+    fn edged_prisms_are_closed_with_the_right_volume() {
+        let at = Placement::new(PlaneKind::XZ, 0.0);
+        let p = sq_profile(20.0);
+        // chamfer the top edges by 2: a 2 mm frustum from 20x20 to 16x16 on an 8 mm block
+        let g = prism_edged(&p, &at, 0.0, 10.0, 2.0, true, true, false).unwrap();
+        assert!(g.is_closed_manifold());
+        let want = 3200.0 + 2.0 / 3.0 * (400.0 + 256.0 + 320.0);
+        assert!((g.volume() as f64 - want).abs() < 0.5, "chamfer volume {} vs {want}", g.volume());
+        // round both faces: less than the block, more than the chamfered one
+        let r = prism_edged(&p, &at, 0.0, 10.0, 2.0, false, true, true).unwrap();
+        assert!(r.is_closed_manifold());
+        let v = r.volume() as f64;
+        let cham_both = 2400.0 + 2.0 * (2.0 / 3.0 * (400.0 + 256.0 + 320.0));
+        assert!(v < 4000.0 && v > cham_both, "round volume {v}");
+        // a profile with a hole
+        let mut h = sq_profile(20.0);
+        h.holes.push(ccw_circle([0.0, 0.0], 4.0, true));
+        assert!(prism_edged(&h, &at, 0.0, 10.0, 1.0, false, true, true).unwrap().is_closed_manifold());
+        // sizes that can't fit are refused
+        assert!(prism_edged(&p, &at, 0.0, 3.0, 2.0, true, true, true).is_err());
+        assert!(prism_edged(&p, &at, 0.0, 30.0, 12.0, true, true, false).is_err());
     }
 
     #[test]
