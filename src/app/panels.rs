@@ -178,6 +178,10 @@ impl App {
                         ui.close_menu();
                         self.open_library();
                     }
+                    if ui.button("Agent access (MCP)...").on_hover_text("Let AI agents read and edit this design through the Model Context Protocol").clicked() {
+                        ui.close_menu();
+                        self.mcp.open = true;
+                    }
                     ui.separator();
                     if ui.button("Import STL / OBJ...").clicked() {
                         ui.close_menu();

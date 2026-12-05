@@ -170,6 +170,33 @@ From the command line, `formforge --generate-arm arm.formforge --links 150,120,8
 From the command line: `formforge --bom design.formforge` prints the BOM (`--parts` opens the window at start), and
 `formforge --drawing sheet.svg design.formforge` writes the drawing.
 
+## Agent access (MCP)
+
+FormForge can be driven by AI agents and other programs through the
+[Model Context Protocol](https://modelcontextprotocol.io). It offers these tools:
+
+- Read: `get_design`, `list_bodies`, `command_help`, `print_check`, `collision_check`, `bom`
+  and `drawing`.
+- Change: `run_commands` (the AI Copilot's command language), `set_parameter`, `new_design`,
+  `open_design`, `save_design` and `export` (STL, 3MF or SVG drawing; absolute paths only).
+
+There are two ways to connect:
+
+- **In the app**: **File > Agent access (MCP)...** and tick **Allow agents to connect**. FormForge
+  listens on `http://127.0.0.1:8765/mcp` (the port is a setting). Only programs on this computer
+  can reach it, and requests from web pages are refused. Agents can read freely. The first time
+  one tries to change the design or write a file, FormForge asks: **Allow for this session** or
+  **Deny**. **Revoke** takes the permission back, and every change can be undone. It's off by
+  default.
+- **Without a window**, over stdio, for agent configs:
+
+  ```json
+  {"command": "C:\\path\\to\\formforge.exe", "args": ["--mcp", "--mcp-write"]}
+  ```
+
+  Leave out `--mcp-write` for read-only access, and add a `.formforge` path to open that design.
+  The window shows this line with the real path filled in.
+
 ## AI Copilot
 
 Open it with **AI Copilot** on the ribbon or **Ctrl+K**.
