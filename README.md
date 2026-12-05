@@ -113,6 +113,23 @@ formforge design.formforge --export-3mf design.3mf --lay-out
 
 From the command line, `formforge design.formforge --collisions` prints the same checks.
 
+## Shell and ribs
+
+Two MODIFY tools for printed robot parts:
+
+- **Shell** hollows the selected body to a wall thickness (2 mm to start). Tick **top** or
+  **bottom** to leave that flat face open, which turns a block into a box, a cup or a tube. If the
+  wall is too thick for a thin part of the body, the feature says so instead of making a broken
+  solid. Only closed (watertight) bodies can be shelled.
+- **Rib** adds a thin stiffening wall: a line on a plane (Start, End, Plane), filled across the
+  plane from the line until it meets the body, then joined to it. Draw the line as the hypotenuse
+  of an L-bracket's corner to get a gusset. **fill to the other side** flips the direction, and
+  **Body** picks which body it meets (or any). A new rib starts as a fin on top of the selected
+  body.
+
+Both are timeline features with parameter-driven sizes, and the AI Copilot can add them ("shell it
+with a 2 mm wall, open at the top", "add a 3 mm gusset in the corner").
+
 ## Arm generator and IK
 
 **Arm Generator** (ribbon, ROBOTICS) builds a whole arm from a few numbers and moves it to a point:

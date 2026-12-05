@@ -129,6 +129,8 @@ fn kind_short(k: &FeatureKind) -> &'static str {
         FeatureKind::Component { .. } => "CP",
         FeatureKind::Hardware { .. } => "HW",
         FeatureKind::ScrewHole { .. } => "SH",
+        FeatureKind::Shell { .. } => "SL",
+        FeatureKind::Rib { .. } => "RI",
     }
 }
 
@@ -305,6 +307,8 @@ impl App {
                         ("Pattern", "Copies of the selected body in a row or circle"),
                         ("Mirror", "Mirror the selected body across a plane"),
                         ("Combine", "Join, cut or intersect bodies"),
+                        ("Shell", "Hollow the selected body to a wall thickness, open top or bottom"),
+                        ("Rib", "A thin stiffening wall from a line to the body"),
                     ] {
                         if ui.button(k).on_hover_text(tip).clicked() {
                             act = Some(k);
@@ -368,7 +372,7 @@ impl App {
                     Some("Extrude") => self.extrude(),
                     Some("Revolve") => self.revolve(),
                     Some(k @ ("Box" | "Cylinder" | "Sphere" | "Torus")) => self.add_primitive(k),
-                    Some(k @ ("Move" | "Pattern" | "Mirror" | "Combine")) => self.modify(k),
+                    Some(k @ ("Move" | "Pattern" | "Mirror" | "Combine" | "Shell" | "Rib")) => self.modify(k),
                     Some(k @ ("Gear" | "ServoMount" | "RobotLink")) => self.add_robot_part(k),
                     Some("Joint") => self.add_joint(),
                     Some("Animate") => self.toggle_animation(ui.ctx()),
@@ -1138,6 +1142,45 @@ impl App {
                         }
                     });
                 });
+            }
+            FeatureKind::Shell { target, thickness, open_top, open_bottom } => {
+                row(ui, "Body", |ui| {
+                    let label = bodies.iter().find(|b| b.0 == *target).map(|b| b.1.clone()).unwrap_or_else(|| "(gone)".into());
+                    egui::ComboBox::from_id_salt("slbody").selected_text(label).show_ui(ui, |ui| {
+                        for (id, n) in &bodies {
+                            ui.selectable_value(target, *id, n);
+                        }
+                    });
+                });
+                row(ui, "Wall", |ui| {
+                    expr_edit(ui, thickness, &vars);
+                });
+                row(ui, "Open", |ui| {
+                    ui.checkbox(open_top, "top");
+                    ui.checkbox(open_bottom, "bottom");
+                });
+                ui.label(RichText::new("Hollows the body; an open top or bottom removes that flat face to make a box or tube.").weak());
+            }
+            FeatureKind::Rib { start, end, plane, thickness, flip, target } => {
+                xyz(ui, "Start", start, &vars);
+                xyz(ui, "End", end, &vars);
+                row(ui, "Plane", |ui| plane_combo(ui, "ribplane", plane));
+                row(ui, "Thickness", |ui| {
+                    expr_edit(ui, thickness, &vars);
+                });
+                row(ui, "Side", |ui| {
+                    ui.checkbox(flip, "fill to the other side");
+                });
+                row(ui, "Body", |ui| {
+                    let label = target.and_then(|t| bodies.iter().find(|b| b.0 == t)).map(|b| b.1.clone()).unwrap_or_else(|| "Any it meets".into());
+                    egui::ComboBox::from_id_salt("ribbody").selected_text(label).show_ui(ui, |ui| {
+                        ui.selectable_value(target, None, "Any it meets");
+                        for (id, n) in &bodies {
+                            ui.selectable_value(target, Some(*id), n);
+                        }
+                    });
+                });
+                ui.label(RichText::new("The line lies in the plane; the rib fills from it across the plane until it meets the body.").weak());
             }
             FeatureKind::Component { part, design, values, only, position } => {
                 row(ui, "Library part", |ui| {

@@ -34,7 +34,7 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 /// Feature types for "add".
-pub const TYPES: &[&str] = &["Box", "Cylinder", "Hole", "ScrewHole", "Sphere", "Torus", "Gear", "ServoMount", "RobotLink", "Hardware", "Move", "Pattern", "Mirror", "Combine"];
+pub const TYPES: &[&str] = &["Box", "Cylinder", "Hole", "ScrewHole", "Sphere", "Torus", "Gear", "ServoMount", "RobotLink", "Hardware", "Shell", "Rib", "Move", "Pattern", "Mirror", "Combine"];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Command {
@@ -181,6 +181,10 @@ Each command is an object with "action" plus only the fields it needs:
   on the position and its shank goes down; other parts sit on the position going up; a servo hangs from its tabs.
 - Screw holes: add type ScrewHole with params size (M3...), fit = clearance | tapped | counterbore | heatset,
   depth, plane, position (on the face; it cuts down), target (the body).
+- Shell: add type Shell with params thickness (wall, mm), open = none | top | bottom | both, target (the body to
+  hollow): turns a solid block into a housing, a box with an open top, or a tube.
+- Rib: add type Rib with params start [x,y,z], end [x,y,z] (both in the plane), plane top|front|side, thickness, flip,
+  target: a stiffening wall from the line across the plane until it meets the body (a gusset in an L-bracket's corner).
 - fillet / chamfer: round or bevel the edges of a Box or plate: target (body), value (size in mm), params edges =
   corners (the edges along the height or thickness; default) | top | bottom | both (top and bottom) | all.
 - hide / show: target (body).
@@ -215,6 +219,7 @@ delete/hide/show (target), rename (target, name), set_color (target, color), set
 fillet/chamfer (target, value size, params edges corners|top|bottom|both|all; Box or plate only),
 Hardware (part Screw|Nut|Washer|Standoff|Bearing|Shaft|Servo|Horn, size M3|608|SG90, length, position),
 ScrewHole (size M3, fit clearance|tapped|counterbore|heatset, depth, position on the face, target),
+Shell (thickness, open none|top|bottom|both, target), Rib (start, end, plane, thickness, flip, target),
 add_joint (name, type revolute|slider, target child, params parent origin axis min max), set_joint (target, value),
 plate (params shape rect|circle, plane top|front|side, center [u,v], width, height, radius, thickness, holes), undo, chat.
 Types: Box (size [x,y,z], position = bottom centre), Cylinder/Hole (diameter, height/depth, axis, position = base centre),
@@ -805,6 +810,20 @@ fn make_feature(doc: &Document, b: &Batch, c: &Command, kind: &str, p: &mut P) -
             };
             FeatureKind::ScrewHole { size, fit, depth, plane: p.plane(PlaneKind::XZ)?, position: p.vec3(&["position", "center", "centre", "at", "pos"], zero)?, target }
         }
+        "Shell" => {
+            let open = p.get(&["open", "open_faces", "faces", "remove"]).and_then(|v| v.as_str().map(|s| s.to_ascii_lowercase())).unwrap_or_default();
+            let both = open.contains("both") || open.contains("tube");
+            FeatureKind::Shell { target: subject(p)?, thickness: p.expr(&["thickness", "wall", "wall_thickness", "t", "value"], "2")?, open_top: both || open.contains("top"), open_bottom: both || open.contains("bottom") }
+        }
+        "Rib" => {
+            let target = match &target_name {
+                Some(t) => Some(resolve_body(doc, b, t).ok_or_else(|| format!("there is no body called '{t}'"))?),
+                None => None,
+            };
+            let start = p.vec3(&["start", "from", "a", "p1"], zero)?;
+            let end = p.vec3(&["end", "to", "b", "p2"], zero)?;
+            FeatureKind::Rib { start, end, plane: p.plane(PlaneKind::XY)?, thickness: p.expr(&["thickness", "t", "width"], "3")?, flip: p.flag(&["flip", "other_side", "reverse"]), target }
+        }
         "ServoMount" => {
             let servo = p.get(&["servo", "model", "servo_model"]).and_then(|v| v.as_str()).unwrap_or("MG996R").trim().to_ascii_uppercase();
             if crate::solid::servo_spec(&servo).is_none() {
@@ -902,6 +921,8 @@ fn canonical_type(t: &str) -> Option<&'static str> {
         "combine" | "boolean" => "Combine",
         "hardware" | "fastener" | "screw" | "bolt" | "capscrew" | "nut" | "hexnut" | "washer" | "standoff" | "spacer" | "bearing" | "ballbearing" | "horn" | "servohorn" | "servomotor"
         | "servobody" | "servomodel" => "Hardware",
+        "shell" | "hollow" | "shellbody" | "hollowout" => "Shell",
+        "rib" | "gusset" | "web" | "stiffener" | "brace" => "Rib",
         "screwhole" | "holewizard" | "counterbore" | "counterborehole" | "tappedhole" | "threadedhole" | "inserthole" | "heatset" | "heatsetinsert" | "clearancehole" => "ScrewHole",
         _ => return None,
     })
@@ -964,8 +985,9 @@ fn changed_body(k: &FeatureKind) -> Option<BodyId> {
         | FeatureKind::RobotLink { target, .. }
         | FeatureKind::Extrude { target, .. }
         | FeatureKind::Hardware { target, .. }
-        | FeatureKind::ScrewHole { target, .. } => *target,
-        FeatureKind::Combine { target, .. } => Some(*target),
+        | FeatureKind::ScrewHole { target, .. }
+        | FeatureKind::Rib { target, .. } => *target,
+        FeatureKind::Combine { target, .. } | FeatureKind::Shell { target, .. } => Some(*target),
         _ => None,
     }
 }
@@ -1243,6 +1265,27 @@ fn current_params(_doc: &Document, b: &Batch, k: &FeatureKind) -> Option<Map<Str
             m.insert("plane".into(), plane_s(plane));
             m.insert("position".into(), v3(position));
             m.insert("op".into(), op_s(op));
+            tgt(&mut m, target);
+        }
+        FeatureKind::Shell { target, thickness, open_top, open_bottom } => {
+            m.insert("__type".into(), json!("Shell"));
+            m.insert("thickness".into(), json!(thickness));
+            let open = match (open_top, open_bottom) {
+                (true, true) => "both",
+                (true, false) => "top",
+                (false, true) => "bottom",
+                _ => "none",
+            };
+            m.insert("open".into(), json!(open));
+            tgt(&mut m, &Some(*target));
+        }
+        FeatureKind::Rib { start, end, plane, thickness, flip, target } => {
+            m.insert("__type".into(), json!("Rib"));
+            m.insert("start".into(), v3(start));
+            m.insert("end".into(), v3(end));
+            m.insert("plane".into(), plane_s(plane));
+            m.insert("thickness".into(), json!(thickness));
+            m.insert("flip".into(), json!(flip));
             tgt(&mut m, target);
         }
         FeatureKind::ScrewHole { size, fit, depth, plane, position, target } => {
