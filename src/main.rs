@@ -19,6 +19,7 @@ mod print;
 mod prims;
 mod render;
 mod settings;
+mod shell;
 mod sketch;
 mod solid;
 mod store;

@@ -507,9 +507,23 @@ impl App {
             "Move" => FeatureKind::Move { bodies: vec![b], translate: model::s3([20.0, 0.0, 0.0]), axis: Axis::Y, angle: "0".into(), copy: false },
             "Pattern" => FeatureKind::Pattern { body: b, kind: PatternKind::Linear { axis: Axis::X, spacing: "30".into() }, count: "3".into(), join: false },
             "Mirror" => FeatureKind::Mirror { body: b, plane: PlaneKind::YZ, join: false },
+            "Shell" => FeatureKind::Shell { target: b, thickness: "2".into(), open_top: true, open_bottom: false },
+            "Rib" => {
+                // a fin on top: a line 10 mm above the body on the front plane, filled down to it
+                let (lo, hi) = self.model.body(b).and_then(|x| x.geo.bounds()).unwrap_or((glam::Vec3::ZERO, glam::Vec3::splat(20.0)));
+                let r = |v: f32| format!("{}", (v * 10.0).round() / 10.0);
+                let (x0, x1) = (lo.x + (hi.x - lo.x) * 0.1, hi.x - (hi.x - lo.x) * 0.1);
+                let (y, z) = (hi.y + 10.0, (lo.z + hi.z) * 0.5);
+                FeatureKind::Rib { start: [r(x0), r(y), r(z)], end: [r(x1), r(y), r(z)], plane: PlaneKind::XY, thickness: "3".into(), flip: true, target: Some(b) }
+            }
             _ => FeatureKind::Combine { target: b, tools: vec![], op: BodyOp::Join, keep_tools: false },
         };
-        let msg = if which == "Combine" { "Combine added. Tick the tool bodies on the right." } else { "Added. Adjust it on the right." };
+        let msg = match which {
+            "Combine" => "Combine added. Tick the tool bodies on the right.",
+            "Shell" => "Shell added: the body is hollow with a 2 mm wall and an open top. Adjust it on the right.",
+            "Rib" => "Rib added on top of the body. Move its line and pick the side on the right.",
+            _ => "Added. Adjust it on the right.",
+        };
         self.add_feature(kind, msg);
     }
 

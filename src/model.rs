@@ -219,6 +219,27 @@ pub enum FeatureKind {
         #[serde(default)]
         target: Option<BodyId>,
     },
+    /// Hollows a body to a wall thickness, optionally leaving its flat top or bottom open.
+    Shell {
+        target: BodyId,
+        thickness: String,
+        #[serde(default)]
+        open_top: bool,
+        #[serde(default)]
+        open_bottom: bool,
+    },
+    /// A thin wall on the plane through the line start-end, filled across the plane from the
+    /// line until it meets the body, then joined to it.
+    Rib {
+        start: [String; 3],
+        end: [String; 3],
+        plane: PlaneKind,
+        thickness: String,
+        #[serde(default)]
+        flip: bool,
+        #[serde(default)]
+        target: Option<BodyId>,
+    },
     /// A design from the part library, rebuilt with its own timeline. `values` overrides
     /// the part's parameters (expressions in this design); `only` keeps just those bodies.
     Component {
@@ -270,6 +291,8 @@ impl FeatureKind {
             FeatureKind::Component { .. } => "Component",
             FeatureKind::Hardware { .. } => "Hardware",
             FeatureKind::ScrewHole { .. } => "ScrewHole",
+            FeatureKind::Shell { .. } => "Shell",
+            FeatureKind::Rib { .. } => "Rib",
         }
     }
 
@@ -293,7 +316,9 @@ impl FeatureKind {
             | FeatureKind::ServoMount { target, .. }
             | FeatureKind::RobotLink { target, .. }
             | FeatureKind::Hardware { target, .. }
-            | FeatureKind::ScrewHole { target, .. } => target.iter().copied().collect(),
+            | FeatureKind::ScrewHole { target, .. }
+            | FeatureKind::Rib { target, .. } => target.iter().copied().collect(),
+            FeatureKind::Shell { target, .. } => vec![*target],
             _ => vec![],
         }
     }
@@ -1031,6 +1056,44 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
             let o = ev3(m, position, "position")?.as_dvec3().to_array();
             let g = crate::hardware::hole_tool(size, *fit, d, *plane, o)?;
             combine_new(m, f, g, BodyOp::Cut, *target)?;
+        }
+        FeatureKind::Shell { target, thickness, open_top, open_bottom } => {
+            let t = ev(m, thickness, "thickness")?;
+            let body = m.body(*target).ok_or("the body to shell no longer exists")?;
+            let tool = crate::shell::shell_tool(&body.geo, t, *open_top, *open_bottom)?;
+            boolean_into(m, *target, &tool, BoolOp::Subtract)?;
+        }
+        FeatureKind::Rib { start, end, plane, thickness, flip, target } => {
+            let a = ev3(m, start, "start")?.as_dvec3();
+            let e = ev3(m, end, "end")?.as_dvec3();
+            let t = ev(m, thickness, "thickness")?;
+            // the body it meets: the target, or every body merged
+            let mut against = Geo::default();
+            match target {
+                Some(id) => against.merge(&m.body(*id).ok_or("the rib's body no longer exists")?.geo),
+                None => {
+                    for b in &m.bodies {
+                        against.merge(&b.geo);
+                    }
+                }
+            }
+            if against.prims.is_empty() {
+                return Err("a rib needs a body to stand on".into());
+            }
+            let g = crate::shell::rib_tool(&against, a, e, *plane, t, *flip)?;
+            let into = target.or(m.bodies.last().map(|b| b.id));
+            combine_new(m, f, g, BodyOp::Join, *target)?;
+            // where the rib's end lands on a face the union can leave two copies of a point a
+            // fraction of a micron apart, and a sliver hole between them: merge them
+            if let Some(b) = into.and_then(|id| m.bodies.iter_mut().find(|b| b.id == id)) {
+                if !b.geo.is_closed_manifold() {
+                    let mut g = (*b.geo).clone();
+                    g.fuse(1e-3);
+                    if g.is_closed_manifold() {
+                        b.geo = Arc::new(g);
+                    }
+                }
+            }
         }
         FeatureKind::Component { part, design, values, only, position } => {
             let mut d = (**design).clone();
