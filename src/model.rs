@@ -194,6 +194,31 @@ pub enum FeatureKind {
     Mirror { body: BodyId, plane: PlaneKind, #[serde(default)] join: bool },
     Combine { target: BodyId, tools: Vec<BodyId>, op: BodyOp, #[serde(default)] keep_tools: bool },
     Import { path: String, #[serde(default = "one")] scale: String },
+    /// A standard part: screw, nut, washer, standoff, bearing, shaft, servo or horn
+    /// (see `hardware`). `length` is used by screws, standoffs and shafts.
+    Hardware {
+        part: String,
+        size: String,
+        #[serde(default = "zero")]
+        length: String,
+        plane: PlaneKind,
+        position: [String; 3],
+        #[serde(default)]
+        op: BodyOp,
+        #[serde(default)]
+        target: Option<BodyId>,
+    },
+    /// A hole sized for a metric screw, cut down from the position into the body.
+    ScrewHole {
+        size: String,
+        #[serde(default)]
+        fit: crate::hardware::HoleFit,
+        depth: String,
+        plane: PlaneKind,
+        position: [String; 3],
+        #[serde(default)]
+        target: Option<BodyId>,
+    },
     /// A design from the part library, rebuilt with its own timeline. `values` overrides
     /// the part's parameters (expressions in this design); `only` keeps just those bodies.
     Component {
@@ -243,6 +268,8 @@ impl FeatureKind {
             FeatureKind::Combine { .. } => "Combine",
             FeatureKind::Import { .. } => "Import",
             FeatureKind::Component { .. } => "Component",
+            FeatureKind::Hardware { .. } => "Hardware",
+            FeatureKind::ScrewHole { .. } => "ScrewHole",
         }
     }
 
@@ -264,7 +291,9 @@ impl FeatureKind {
             | FeatureKind::Torus { target, .. }
             | FeatureKind::Gear { target, .. }
             | FeatureKind::ServoMount { target, .. }
-            | FeatureKind::RobotLink { target, .. } => target.iter().copied().collect(),
+            | FeatureKind::RobotLink { target, .. }
+            | FeatureKind::Hardware { target, .. }
+            | FeatureKind::ScrewHole { target, .. } => target.iter().copied().collect(),
             _ => vec![],
         }
     }
@@ -987,6 +1016,18 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
             let mut g = crate::io::load_geometry(std::path::Path::new(path))?;
             g.transform(Mat4::from_scale(Vec3::splat(sc)));
             new_body(m, f, 0, g);
+        }
+        FeatureKind::Hardware { part, size, length, plane, position, op, target } => {
+            let l = ev(m, length, "length")?;
+            let o = ev3(m, position, "position")?.as_dvec3().to_array();
+            let g = crate::hardware::build(part, size, l, *plane, o)?;
+            combine_new(m, f, g, *op, *target)?;
+        }
+        FeatureKind::ScrewHole { size, fit, depth, plane, position, target } => {
+            let d = ev(m, depth, "depth")?;
+            let o = ev3(m, position, "position")?.as_dvec3().to_array();
+            let g = crate::hardware::hole_tool(size, *fit, d, *plane, o)?;
+            combine_new(m, f, g, BodyOp::Cut, *target)?;
         }
         FeatureKind::Component { part, design, values, only, position } => {
             let mut d = (**design).clone();

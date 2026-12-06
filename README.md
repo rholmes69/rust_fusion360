@@ -26,6 +26,11 @@ independent, original project.
 - **Robotics generators**: involute **spur gears** (module, teeth, pressure angle, bore),
   **servo mounts** for SG90, MG996R and DS3218 servos, and **robot arm links** with pivot
   and lightening holes.
+- **Hardware** (Insert > Hardware): socket head cap screws, hex nuts, washers and
+  standoffs (M2-M8), ball bearings (608, 625, 688, 6000 ...), shafts, and SG90 / MG90S /
+  MG996R / DS3218 servo bodies and horns, placed on top of the selected body.
+- **Screw holes** (Insert > Screw Hole): clearance, tapped, counterbored or heat-set
+  insert holes sized from the screw table, cut down into the selected body.
 - **Joints**: revolute and slider joints between bodies, chained parent to child, with
   limits. Drag a slider to pose the robot or press **Animate** to sweep every joint.
 - **Timeline** with a rollback marker, suppress, reorder, rename and delete. Only

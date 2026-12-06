@@ -34,7 +34,7 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 /// Feature types for "add".
-pub const TYPES: &[&str] = &["Box", "Cylinder", "Hole", "Sphere", "Torus", "Gear", "ServoMount", "RobotLink", "Move", "Pattern", "Mirror", "Combine"];
+pub const TYPES: &[&str] = &["Box", "Cylinder", "Hole", "ScrewHole", "Sphere", "Torus", "Gear", "ServoMount", "RobotLink", "Hardware", "Move", "Pattern", "Mirror", "Combine"];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Command {
@@ -175,6 +175,12 @@ Each command is an object with "action" plus only the fields it needs:
 - delete: target (feature or body).   rename: target, name.   suppress: target, value true/false.
 - set_color: target (body), color (a name like "red", "#ff8800" or [r,g,b]).
 - set_material: target (body), value = PLA | PETG | ABS | Nylon | Aluminium 6061 | Steel.
+- Standard parts: add type Hardware with params part = Screw | Nut | Washer | Standoff | Bearing | Shaft | Servo | Horn,
+  size (M2 M2.5 M3 M4 M5 M6 M8 for screws, nuts, washers, standoffs; bearings 608 625 688 623 6000 ...; servos SG90
+  MG90S MG996R DS3218; shafts: the diameter), length (screws, standoffs, shafts), plane, position. A screw's head sits
+  on the position and its shank goes down; other parts sit on the position going up; a servo hangs from its tabs.
+- Screw holes: add type ScrewHole with params size (M3...), fit = clearance | tapped | counterbore | heatset,
+  depth, plane, position (on the face; it cuts down), target (the body).
 - fillet / chamfer: round or bevel the edges of a Box or plate: target (body), value (size in mm), params edges =
   corners (the edges along the height or thickness; default) | top | bottom | both (top and bottom) | all.
 - hide / show: target (body).
@@ -207,6 +213,8 @@ Answer ONLY JSON: {{"reply": "...", "commands": [...]}}. Actions:
 add (type, name, params, op new|join|cut|intersect, target), edit (target, params), set_parameter (name, value),
 delete/hide/show (target), rename (target, name), set_color (target, color), set_material (target, value),
 fillet/chamfer (target, value size, params edges corners|top|bottom|both|all; Box or plate only),
+Hardware (part Screw|Nut|Washer|Standoff|Bearing|Shaft|Servo|Horn, size M3|608|SG90, length, position),
+ScrewHole (size M3, fit clearance|tapped|counterbore|heatset, depth, position on the face, target),
 add_joint (name, type revolute|slider, target child, params parent origin axis min max), set_joint (target, value),
 plate (params shape rect|circle, plane top|front|side, center [u,v], width, height, radius, thickness, holes), undo, chat.
 Types: Box (size [x,y,z], position = bottom centre), Cylinder/Hole (diameter, height/depth, axis, position = base centre),
@@ -753,6 +761,50 @@ fn make_feature(doc: &Document, b: &Batch, c: &Command, kind: &str, p: &mut P) -
             op,
             target,
         },
+        "Hardware" => {
+            let raw = p.get(&["part", "kind", "hardware"]).and_then(|v| v.as_str()).unwrap_or("Screw").to_string();
+            let l = raw.to_ascii_lowercase();
+            let part = if l.contains("horn") {
+                "Horn"
+            } else if l.contains("servo") {
+                "Servo"
+            } else if l.contains("nut") {
+                "Nut"
+            } else if l.contains("washer") {
+                "Washer"
+            } else if l.contains("standoff") || l.contains("spacer") {
+                "Standoff"
+            } else if l.contains("bearing") {
+                "Bearing"
+            } else if l.contains("shaft") || l.contains("rod") || l.contains("axle") {
+                "Shaft"
+            } else {
+                "Screw"
+            };
+            // a size may hide in the part text ("M3 screw", "608 bearing", "SG90 servo")
+            let from_text = raw.split_whitespace().find(|w| crate::hardware::sizes(part).iter().any(|s| s.eq_ignore_ascii_case(w.trim_end_matches(|c: char| !c.is_alphanumeric()))));
+            let size_v = p.get(&["size", "thread", "model", "servo", "bearing", "diameter", "d"]).cloned();
+            let size = match size_v {
+                Some(Value::String(s)) => s,
+                Some(Value::Number(n)) => n.to_string(),
+                _ => from_text.map(|s| s.trim_end_matches(|c: char| !c.is_alphanumeric()).to_string()).unwrap_or_else(|| crate::hardware::sizes(part)[if part == "Bearing" { 7 } else if part == "Servo" || part == "Horn" { 0 } else { 2 }].to_string()),
+            };
+            let size = crate::hardware::sizes(part).iter().find(|s| s.eq_ignore_ascii_case(&size) || s.eq_ignore_ascii_case(&format!("M{size}"))).map(|s| s.to_string()).unwrap_or(size);
+            let length = p.expr(&["length", "l", "height"], &crate::expr::fmt(crate::hardware::default_length(part, &size)))?;
+            FeatureKind::Hardware { part: part.into(), size, length, plane: p.plane(PlaneKind::XZ)?, position: p.vec3(&["position", "center", "centre", "at", "pos"], zero)?, op, target }
+        }
+        "ScrewHole" => {
+            let fit_s = p.get(&["fit", "kind", "style"]).and_then(|v| v.as_str()).unwrap_or("clearance").to_string();
+            let fit = crate::hardware::HoleFit::parse(&fit_s).unwrap_or_default();
+            let size = p.get(&["size", "screw", "thread"]).and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "M3".into());
+            let size = crate::hardware::metric(&size).map(|m| m.name.to_string()).ok_or_else(|| format!("unknown screw size '{size}' (use M2, M2.5, M3, M4, M5, M6, M8)"))?;
+            let depth = p.expr(&["depth", "length", "height"], "10")?;
+            let target = match &target_name {
+                Some(t) => Some(resolve_body(doc, b, t).ok_or_else(|| format!("there is no body called '{t}'"))?),
+                None => None,
+            };
+            FeatureKind::ScrewHole { size, fit, depth, plane: p.plane(PlaneKind::XZ)?, position: p.vec3(&["position", "center", "centre", "at", "pos"], zero)?, target }
+        }
         "ServoMount" => {
             let servo = p.get(&["servo", "model", "servo_model"]).and_then(|v| v.as_str()).unwrap_or("MG996R").trim().to_ascii_uppercase();
             if crate::solid::servo_spec(&servo).is_none() {
@@ -848,6 +900,9 @@ fn canonical_type(t: &str) -> Option<&'static str> {
         "pattern" | "array" | "linearpattern" | "circularpattern" => "Pattern",
         "mirror" => "Mirror",
         "combine" | "boolean" => "Combine",
+        "hardware" | "fastener" | "screw" | "bolt" | "capscrew" | "nut" | "hexnut" | "washer" | "standoff" | "spacer" | "bearing" | "ballbearing" | "horn" | "servohorn" | "servomotor"
+        | "servobody" | "servomodel" => "Hardware",
+        "screwhole" | "holewizard" | "counterbore" | "counterborehole" | "tappedhole" | "threadedhole" | "inserthole" | "heatset" | "heatsetinsert" | "clearancehole" => "ScrewHole",
         _ => return None,
     })
 }
@@ -892,6 +947,7 @@ fn makes_new_body(k: &FeatureKind) -> bool {
         FeatureKind::Mirror { join, .. } | FeatureKind::Pattern { join, .. } => !join,
         FeatureKind::Move { copy, .. } => *copy,
         FeatureKind::Import { .. } | FeatureKind::Component { .. } => true,
+        FeatureKind::Hardware { op, .. } => *op == BodyOp::NewBody,
         _ => false,
     }
 }
@@ -906,7 +962,9 @@ fn changed_body(k: &FeatureKind) -> Option<BodyId> {
         | FeatureKind::Gear { target, .. }
         | FeatureKind::ServoMount { target, .. }
         | FeatureKind::RobotLink { target, .. }
-        | FeatureKind::Extrude { target, .. } => *target,
+        | FeatureKind::Extrude { target, .. }
+        | FeatureKind::Hardware { target, .. }
+        | FeatureKind::ScrewHole { target, .. } => *target,
         FeatureKind::Combine { target, .. } => Some(*target),
         _ => None,
     }
@@ -1177,6 +1235,25 @@ fn current_params(_doc: &Document, b: &Batch, k: &FeatureKind) -> Option<Map<Str
         FeatureKind::Extrude { .. } => {
             m.insert("__type".into(), json!("Plate"));
         }
+        FeatureKind::Hardware { part, size, length, plane, position, op, target } => {
+            m.insert("__type".into(), json!("Hardware"));
+            m.insert("part".into(), json!(part));
+            m.insert("size".into(), json!(size));
+            m.insert("length".into(), json!(length));
+            m.insert("plane".into(), plane_s(plane));
+            m.insert("position".into(), v3(position));
+            m.insert("op".into(), op_s(op));
+            tgt(&mut m, target);
+        }
+        FeatureKind::ScrewHole { size, fit, depth, plane, position, target } => {
+            m.insert("__type".into(), json!("ScrewHole"));
+            m.insert("size".into(), json!(size));
+            m.insert("fit".into(), json!(fit.label()));
+            m.insert("depth".into(), json!(depth));
+            m.insert("plane".into(), plane_s(plane));
+            m.insert("position".into(), v3(position));
+            tgt(&mut m, target);
+        }
         _ => return None,
     }
     Some(m)
@@ -1206,9 +1283,33 @@ fn apply_inner(doc: &mut Document, b: &mut Batch, c: &Command, log: &mut Vec<Log
         "add" | "add_feature" | "create" | "add_shape" | "add_part" => {
             let t = c.kind.clone().or_else(|| merged_params(c).get("type").and_then(|v| v.as_str().map(String::from))).ok_or("add needs a type")?;
             // small models write a screw size ("M3", "M4 hole") for a clearance hole
-            let screw = screw_clearance(&t);
-            let kind_name = if screw.is_some() { "Hole" } else { canonical_type(&t).ok_or_else(|| format!("unknown feature type '{t}' (use {})", TYPES.join(", ")))? };
+            let lt = t.to_ascii_lowercase();
+            let hole_words = ["counterbore", "tapped", "heat", "insert", "screw hole", "screwhole", "hole wizard"];
+            let is_screw_hole = hole_words.iter().any(|w| lt.contains(w));
+            let is_hardware = !lt.contains("hole") && ["screw", "bolt", "nut", "washer", "standoff", "spacer", "bearing", "horn"].iter().any(|w| lt.contains(w));
+            let screw = if is_screw_hole || is_hardware { None } else { screw_clearance(&t) };
+            let kind_name = if is_screw_hole {
+                "ScrewHole"
+            } else if is_hardware {
+                "Hardware"
+            } else if screw.is_some() {
+                "Hole"
+            } else {
+                canonical_type(&t).ok_or_else(|| format!("unknown feature type '{t}' (use {})", TYPES.join(", ")))?
+            };
             let mut params = merged_params(c);
+            // "type": "Screw" / "608 bearing" / "counterbore": keep what was asked for
+            if kind_name == "Hardware" && !params.contains_key("part") {
+                params.insert("part".into(), json!(t));
+            }
+            if kind_name == "ScrewHole" && !params.contains_key("fit") {
+                params.insert("fit".into(), json!(t));
+            }
+            if kind_name == "ScrewHole" && !params.contains_key("size") {
+                if let Some(m) = t.split_whitespace().find_map(crate::hardware::metric) {
+                    params.insert("size".into(), json!(m.name));
+                }
+            }
             if let Some(d) = screw {
                 if !params.keys().any(|k| matches!(k.as_str(), "diameter" | "radius" | "d" | "r")) {
                     params.insert("diameter".into(), json!(d));
@@ -1601,6 +1702,38 @@ mod tests {
 
     fn errors(log: &[LogLine]) -> Vec<&LogLine> {
         log.iter().filter(|l| l.level != Level::Ok).collect()
+    }
+
+    #[test]
+    fn hardware_and_screw_holes() {
+        let mut doc = Document::default();
+        let (_, log) = run(
+            &mut doc,
+            r#"{"reply":"ok","commands":[
+              {"action":"add","type":"Box","name":"Plate","params":{"size":[60,5,40],"position":[0,0,0]}},
+              {"action":"add","type":"M3 counterbore","params":{"depth":5,"position":[20,5,0]},"target":"Plate"},
+              {"action":"add","type":"ScrewHole","params":{"size":"M4","fit":"heat-set insert","depth":5,"position":[-20,5,0]},"target":"Plate"},
+              {"action":"add","type":"Screw","name":"Bolt","params":{"size":"M3","length":10,"position":[20,5,0]}},
+              {"action":"add","type":"608 bearing","name":"Bearing","params":{"position":[0,5,0]}},
+              {"action":"add","type":"Hardware","name":"Servo","params":{"part":"servo","size":"sg90","position":[0,30,0]}}]}"#,
+        );
+        assert!(errors(&log).is_empty(), "{log:?}");
+        use crate::hardware::HoleFit;
+        assert!(matches!(&doc.features[1].kind, FeatureKind::ScrewHole { size, fit: HoleFit::Counterbore, .. } if size == "M3"));
+        assert!(matches!(&doc.features[2].kind, FeatureKind::ScrewHole { size, fit: HoleFit::HeatSet, .. } if size == "M4"));
+        assert!(matches!(&doc.features[3].kind, FeatureKind::Hardware { part, size, length, .. } if part == "Screw" && size == "M3" && length == "10"));
+        assert!(matches!(&doc.features[4].kind, FeatureKind::Hardware { part, size, .. } if part == "Bearing" && size == "608"));
+        assert!(matches!(&doc.features[5].kind, FeatureKind::Hardware { part, size, .. } if part == "Servo" && size == "SG90"));
+        let m = model::replay(&doc);
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+        assert_eq!(m.bodies.len(), 4, "plate, screw, bearing, servo");
+        let plate = &m.bodies[0].geo;
+        assert!(plate.is_closed_manifold());
+        assert!((plate.volume() as f64) < 60.0 * 5.0 * 40.0 - 40.0, "the holes removed material: {}", plate.volume());
+        // a plain "M3" hole still means a clearance hole cylinder
+        let (_, log) = run(&mut doc, r#"{"reply":"","commands":[{"action":"add","type":"M3","params":{"depth":5,"position":[0,5,15]},"target":"Plate"}]}"#);
+        assert!(errors(&log).is_empty(), "{log:?}");
+        assert!(matches!(doc.features.last().unwrap().kind, FeatureKind::Cylinder { op: BodyOp::Cut, .. }));
     }
 
     #[test]
