@@ -8,6 +8,7 @@ mod store_ui;
 mod views_ui;
 mod print_ui;
 mod motion_ui;
+mod arm_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -37,6 +38,8 @@ enum Pending {
     New,
     Open,
     Sample(&'static str),
+    /// Open the arm the generator built (kept in `arm.ready`).
+    Arm,
     Quit,
 }
 
@@ -79,6 +82,7 @@ pub struct App {
     pub views: views_ui::ViewsState,
     pub print: print_ui::PrintState,
     pub motion: motion_ui::MotionState,
+    pub arm: arm_ui::ArmState,
 }
 
 impl App {
@@ -122,6 +126,7 @@ impl App {
             views: Default::default(),
             print: Default::default(),
             motion: Default::default(),
+            arm: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -260,6 +265,7 @@ impl App {
                 }
             }
             Pending::Sample(s) => self.load_sample(s),
+            Pending::Arm => self.open_generated_arm(),
             Pending::Quit => self.quit_ok = true,
         }
     }
@@ -700,6 +706,7 @@ impl eframe::App for App {
         self.views_window(ctx);
         self.print_window(ctx);
         self.motion_window(ctx);
+        self.arm_window(ctx);
         self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {

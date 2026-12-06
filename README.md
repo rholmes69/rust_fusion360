@@ -113,6 +113,27 @@ formforge design.formforge --export-3mf design.3mf --lay-out
 
 From the command line, `formforge design.formforge --collisions` prints the same checks.
 
+## Arm generator and IK
+
+**Arm Generator** (ribbon, ROBOTICS) builds a whole arm from a few numbers and moves it to a point:
+
+- **Generate an arm**: enter the link lengths (for example `120, 100`; 1 to 5 links), the link
+  width and thickness, the shoulder height, the payload and the servo (SG90, MG90S, MG996R or
+  DS3218). **Create arm** replaces the design (asking to save first) with a base, a turntable on a
+  Waist joint, one robot link per length on Shoulder / Joint N joints, and a gripper pad. Every
+  size is a parameter, so you can change it later in the Parameters table.
+- **Check torque** works out the holding torque at each joint with the arm straight out (PLA
+  links, a servo at each later joint, the payload at the tip) and compares it with the servo's
+  stall torque: "ok" at 2x or more, "marginal" from 1x, otherwise "too weak".
+- **Reach a point**: pick the tip body, type a target X Y Z and **Solve**. The joints move (within
+  their limits) to bring the tip as close as they can. The window says "Reached" or how many mm short the tip
+  stops.
+  **Follow the target** solves again as you change the numbers. It works on any design with
+  joints, not just generated arms.
+
+From the command line, `formforge --generate-arm arm.formforge --links 150,120,80 --servo MG996R
+--payload 200` writes a generated arm and prints the torque check.
+
 ## AI Copilot
 
 Open it with **AI Copilot** on the ribbon or **Ctrl+K**.
