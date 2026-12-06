@@ -3,6 +3,7 @@
 mod copilot_ui;
 mod panels;
 mod sketch_ui;
+mod store_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -69,6 +70,7 @@ pub struct App {
     pub rename: Option<(FeatureId, String)>,
     pub copilot: copilot_ui::CopilotState,
     last_title: String,
+    pub files: store_ui::StoreState,
 }
 
 impl App {
@@ -107,6 +109,7 @@ impl App {
             rename: None,
             copilot: copilot_ui::CopilotState::new(&cc.egui_ctx),
             last_title: String::new(),
+            files: store_ui::StoreState::new(crate::store::Store::user()),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -650,6 +653,9 @@ impl eframe::App for App {
         if self.quit_ok {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if ctx.input(|i| i.viewport().close_requested()) && (self.quit_ok || !self.dirty()) {
+            self.end_autosave();
+        }
         self.poll_copilot();
         self.copilot_drops(ctx);
         self.run_pending_copilot();
@@ -672,6 +678,9 @@ impl eframe::App for App {
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| self.viewport_ui(ui));
         self.confirm_window(ctx);
+        self.versions_window(ctx);
+        self.library_window(ctx);
+        self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {
             let id = se.id;
@@ -682,6 +691,7 @@ impl eframe::App for App {
         }
         self.rebuild();
         self.commit(ctx);
+        self.tick_autosave(ctx);
         let title = self.title();
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

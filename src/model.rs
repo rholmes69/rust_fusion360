@@ -183,6 +183,17 @@ pub enum FeatureKind {
     Mirror { body: BodyId, plane: PlaneKind, #[serde(default)] join: bool },
     Combine { target: BodyId, tools: Vec<BodyId>, op: BodyOp, #[serde(default)] keep_tools: bool },
     Import { path: String, #[serde(default = "one")] scale: String },
+    /// A design from the part library, rebuilt with its own timeline. `values` overrides
+    /// the part's parameters (expressions in this design); `only` keeps just those bodies.
+    Component {
+        part: String,
+        design: Box<Document>,
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+        #[serde(default)]
+        only: Vec<BodyId>,
+        position: [String; 3],
+    },
 }
 
 fn zero() -> String {
@@ -220,6 +231,7 @@ impl FeatureKind {
             FeatureKind::Mirror { .. } => "Mirror",
             FeatureKind::Combine { .. } => "Combine",
             FeatureKind::Import { .. } => "Import",
+            FeatureKind::Component { .. } => "Component",
         }
     }
 
@@ -338,11 +350,23 @@ pub struct Document {
     #[serde(default)]
     pub appearance: BTreeMap<BodyId, Appearance>,
     pub next_id: u64,
+    /// Named snapshots of this design (each without its own versions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Version>,
+}
+
+/// A named snapshot of a design.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    pub name: String,
+    /// Seconds since 1970 (UTC).
+    pub time: u64,
+    pub snapshot: Box<Document>,
 }
 
 impl Default for Document {
     fn default() -> Self {
-        Document { version: FORMAT_VERSION, params: vec![], features: vec![], marker: None, joints: vec![], appearance: BTreeMap::new(), next_id: 1 }
+        Document { version: FORMAT_VERSION, params: vec![], features: vec![], marker: None, joints: vec![], appearance: BTreeMap::new(), next_id: 1, versions: vec![] }
     }
 }
 
@@ -433,6 +457,24 @@ impl Document {
             }
         }
         (v, errors)
+    }
+
+    /// Saves the current state as a named version and returns its index.
+    pub fn add_version(&mut self, name: &str, time: u64) -> usize {
+        let mut snap = self.clone();
+        snap.versions.clear();
+        self.versions.push(Version { name: name.to_string(), time, snapshot: Box::new(snap) });
+        self.versions.len() - 1
+    }
+
+    /// Replaces the design with version `i`, keeping the list of versions.
+    pub fn restore_version(&mut self, i: usize) -> bool {
+        let Some(v) = self.versions.get(i) else { return false };
+        let snap = (*v.snapshot).clone();
+        let versions = std::mem::take(&mut self.versions);
+        *self = snap;
+        self.versions = versions;
+        true
     }
 
     pub fn to_json(&self) -> String {
@@ -890,8 +932,115 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
             g.transform(Mat4::from_scale(Vec3::splat(sc)));
             new_body(m, f, 0, g);
         }
+        FeatureKind::Component { part, design, values, only, position } => {
+            let mut d = (**design).clone();
+            d.versions.clear();
+            // an override may use this design's parameters and the part's earlier ones;
+            // a value left at the part's own expression keeps its meaning inside the part
+            let mut scope = m.vars.clone();
+            for p in &mut d.params {
+                let v = match values.get(&p.name).filter(|e| **e != p.expr) {
+                    Some(e) => {
+                        let x = expr::eval(e, &scope).map_err(|err| format!("{part} {}: {err}", p.name))?;
+                        p.expr = s(x);
+                        Some(x)
+                    }
+                    None => expr::eval(&p.expr, &scope).ok(),
+                };
+                if let Some(x) = v {
+                    scope.insert(p.name.clone(), x);
+                }
+            }
+            let sub = replay(&d);
+            if let Some(e) = sub.param_errors.first() {
+                return Err(format!("{part}: {e}"));
+            }
+            if let Some((name, e)) = d.features.iter().find_map(|x| sub.errors.get(&x.id).map(|e| (&x.name, e))) {
+                return Err(format!("{part} / {name}: {e}"));
+            }
+            let pose = pose(&d);
+            let off = Mat4::from_translation(ev3(m, position, "position")?);
+            let mut k = 0;
+            for b in &sub.bodies {
+                if (!only.is_empty() && !only.contains(&b.id)) || d.appearance.get(&b.id).is_some_and(|a| !a.visible) {
+                    continue;
+                }
+                if k >= 99 {
+                    return Err("a component can hold at most 99 bodies".into());
+                }
+                let mut g = (*b.geo).clone();
+                g.transform(off * pose.get(&b.id).copied().unwrap_or(Mat4::IDENTITY));
+                let id = new_body(m, f, k, g);
+                let nb = m.bodies.iter_mut().find(|x| x.id == id).expect("just added");
+                nb.name = format!("{part} {}", b.name);
+                nb.color = b.color;
+                Arc::make_mut(&mut nb.geo).set_color(b.color);
+                k += 1;
+            }
+            if k == 0 {
+                return Err(format!("{part} has no bodies to insert"));
+            }
+        }
     }
     Ok(())
+}
+
+/// What changed from `old` to `new`, one line each (for the versions window).
+pub fn compare(old: &Document, new: &Document) -> Vec<String> {
+    let mut out = vec![];
+    for p in &new.params {
+        match old.params.iter().find(|q| q.name == p.name) {
+            None => out.push(format!("Added parameter {} = {}", p.name, p.expr)),
+            Some(q) if q.expr != p.expr => out.push(format!("Parameter {}: {} -> {}", p.name, q.expr, p.expr)),
+            _ => {}
+        }
+    }
+    for q in &old.params {
+        if !new.params.iter().any(|p| p.name == q.name) {
+            out.push(format!("Removed parameter {}", q.name));
+        }
+    }
+    for f in &new.features {
+        match old.feature(f.id) {
+            None => out.push(format!("Added {} ({})", f.name, f.kind.type_name())),
+            Some(g) if g != f => {
+                if g.name != f.name {
+                    out.push(format!("Renamed {} to {}", g.name, f.name));
+                }
+                if g.kind != f.kind || g.suppressed != f.suppressed {
+                    out.push(format!("Changed {}", f.name));
+                }
+            }
+            _ => {}
+        }
+    }
+    for g in &old.features {
+        if new.feature(g.id).is_none() {
+            out.push(format!("Deleted {}", g.name));
+        }
+    }
+    for j in &new.joints {
+        match old.joints.iter().find(|k| k.id == j.id) {
+            None => out.push(format!("Added joint {}", j.name)),
+            Some(k) if k != j => out.push(format!("Changed joint {}", j.name)),
+            _ => {}
+        }
+    }
+    for k in &old.joints {
+        if !new.joints.iter().any(|j| j.id == k.id) {
+            out.push(format!("Deleted joint {}", k.name));
+        }
+    }
+    if old.appearance != new.appearance {
+        out.push("Changed body names, colours, visibility or materials".into());
+    }
+    if old.marker != new.marker {
+        out.push("Moved the rollback marker".into());
+    }
+    if out.is_empty() {
+        out.push("No differences.".into());
+    }
+    out
 }
 
 /// World transform of every jointed body (bodies without joints stay put).

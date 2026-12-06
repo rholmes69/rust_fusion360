@@ -101,6 +101,7 @@ fn kind_short(k: &FeatureKind) -> &'static str {
         FeatureKind::Mirror { .. } => "MI",
         FeatureKind::Combine { .. } => "CB",
         FeatureKind::Import { .. } => "IM",
+        FeatureKind::Component { .. } => "CP",
     }
 }
 
@@ -138,6 +139,14 @@ impl App {
                     if ui.button("Save As...").clicked() {
                         ui.close_menu();
                         self.save_as();
+                    }
+                    if ui.button("Versions...").on_hover_text("Named snapshots of this design, compare and restore").clicked() {
+                        ui.close_menu();
+                        self.files.show_versions = true;
+                    }
+                    if ui.button("Part library...").on_hover_text("Save designs or bodies as reusable parts and insert them").clicked() {
+                        ui.close_menu();
+                        self.open_library();
                     }
                     ui.separator();
                     if ui.button("Import STL / OBJ...").clicked() {
@@ -286,6 +295,11 @@ impl App {
                         act = Some("Animate");
                     }
                 });
+                group(ui, "INSERT", &mut |ui| {
+                    if ui.button("Library").on_hover_text("Insert a saved part, or save this design as one").clicked() {
+                        act = Some("Library");
+                    }
+                });
                 if ui.button("Parameters").on_hover_text("Named values that drive dimensions").clicked() {
                     act = Some("Params");
                 }
@@ -304,6 +318,7 @@ impl App {
                     Some("Joint") => self.add_joint(),
                     Some("Animate") => self.toggle_animation(ui.ctx()),
                     Some("Params") => self.sel = Sel::Params,
+                    Some("Library") => self.open_library(),
                     _ => {}
                 }
             });
@@ -991,6 +1006,39 @@ impl App {
                 row(ui, "Scale", |ui| {
                     expr_edit(ui, scale, &vars);
                 });
+            }
+            FeatureKind::Component { part, design, values, only, position } => {
+                row(ui, "Library part", |ui| {
+                    ui.label(RichText::new(part.as_str()).strong());
+                });
+                if !only.is_empty() {
+                    ui.label(RichText::new(format!("Keeps {} of its bodies.", only.len())).weak());
+                }
+                xyz(ui, "Position", position, &vars);
+                ui.separator();
+                ui.label(RichText::new("Part parameters").strong());
+                if design.params.is_empty() {
+                    ui.label(RichText::new("This part has no parameters.").weak());
+                }
+                // the part's own parameters can be used in its values
+                let mut pvars = vars.clone();
+                for p in &design.params {
+                    if let Ok(x) = expr::eval(values.get(&p.name).unwrap_or(&p.expr), &pvars) {
+                        pvars.insert(p.name.clone(), x);
+                    }
+                }
+                let vars = pvars;
+                egui::Grid::new("cpparams").num_columns(2).show(ui, |ui| {
+                    for p in &design.params {
+                        ui.label(&p.name).on_hover_text(if p.comment.is_empty() { format!("Default {}", p.expr) } else { format!("{} (default {})", p.comment, p.expr) });
+                        let v = values.entry(p.name.clone()).or_insert_with(|| p.expr.clone());
+                        expr_edit(ui, v, &vars);
+                        ui.end_row();
+                    }
+                });
+                if ui.small_button("Reset to the part's values").clicked() {
+                    *values = design.params.iter().map(|p| (p.name.clone(), p.expr.clone())).collect();
+                }
             }
         }
         ui.separator();

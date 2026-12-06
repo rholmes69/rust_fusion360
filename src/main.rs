@@ -16,6 +16,7 @@ mod render;
 mod settings;
 mod sketch;
 mod solid;
+mod store;
 
 use eframe::egui;
 

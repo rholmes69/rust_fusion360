@@ -35,6 +35,12 @@ independent, original project.
   area, size and a watertight (printable) check per body.
 - **Files**: `.formforge` designs (versioned JSON, atomic save), STL / OBJ import, STL
   and OBJ export (one object per body, with colours) of the bodies as posed.
+- **Autosave and recovery**: unsaved work is written to `%APPDATA%\FormForgeutosave`
+  every minute; after a crash FormForge offers to recover it.
+- **Versions** (File > Versions): named snapshots kept inside the design file, with a
+  list of what changed since each one and one-click restore (undoable).
+- **Part library** (Insert > Library): save a design or a single body as a reusable part,
+  then insert it into other designs as a *Component* whose parameters you can change.
 - Undo / redo for everything, a view cube and standard views, outline edges.
 - **AI Copilot** (Ctrl+K): describe a part in words ("a servo bracket for an MG996R with
   four M3 holes") or drop 1-9 pictures, and a local **Ollama** model or a cloud model on
