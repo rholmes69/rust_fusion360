@@ -6,6 +6,7 @@ mod panels;
 mod sketch_ui;
 mod store_ui;
 mod views_ui;
+mod print_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -75,6 +76,7 @@ pub struct App {
     pub files: store_ui::StoreState,
     pub hw: hardware_ui::HardwareState,
     pub views: views_ui::ViewsState,
+    pub print: print_ui::PrintState,
 }
 
 impl App {
@@ -116,6 +118,7 @@ impl App {
             files: store_ui::StoreState::new(crate::store::Store::user()),
             hw: Default::default(),
             views: Default::default(),
+            print: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -691,6 +694,7 @@ impl eframe::App for App {
         self.library_window(ctx);
         self.hardware_window(ctx);
         self.views_window(ctx);
+        self.print_window(ctx);
         self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {

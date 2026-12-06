@@ -38,8 +38,10 @@ independent, original project.
 - **Parameters** table: named values that may depend on each other.
 - **Inspect**: volume, mass for PLA / PETG / ABS / Nylon / aluminium / steel, surface
   area, size and a watertight (printable) check per body.
-- **Files**: `.formforge` designs (versioned JSON, atomic save), STL / OBJ import, STL
-  and OBJ export (one object per body, with colours) of the bodies as posed.
+- **Files**: `.formforge` designs (versioned JSON, atomic save), STL / OBJ import, STL,
+  OBJ and 3MF export (one object per body, with colours) of the bodies as posed.
+- **Print check**: thin walls, overhangs, bridges, bed fit and the best print orientation,
+  highlighted in the viewport.
 - **Autosave and recovery**: unsaved work is written to `%APPDATA%\FormForge\autosave`
   every minute; after a crash FormForge offers to recover it.
 - **Versions** (File > Versions): named snapshots kept inside the design file, with a
@@ -64,6 +66,33 @@ independent, original project.
 4. **Build** sends the table to the Copilot, which makes one named body per row, adds the joints and
    checks the result. The whole build is one undo step. Cloud costs are shown and count against the
    Copilot budget.
+
+## Print check and 3MF
+
+**Print Check** (ribbon) checks every visible body for FDM printing and keeps the list up to date
+as you edit:
+
+- walls thinner than the minimum wall (default 0.8 mm, two 0.4 mm nozzle widths);
+- overhangs past the limit (default 45 degrees from vertical) and flat ceilings longer than a
+  bridge (default 10 mm), which need support; shorter bridges are listed as fine;
+- whether the part fits the bed (default 220 x 220 x 250 mm) with any side down;
+- the print orientation that needs the least support, when it beats the current one.
+
+**Show in viewport** colours the faces: red = too thin, magenta = needs support, orange =
+overhang, blue = bridge. Change the printer under **Printer** and click **Remember these
+settings** to keep them.
+
+**Export 3MF** (also in the File menu) writes one object per body, named after the body, with
+its colour and material, ready for a slicer. **Export STL per body** writes one STL file per
+body into a folder. Tick **Lay out for printing** to turn every body to its best orientation and
+set them out on the bed.
+
+From the command line:
+
+```powershell
+formforge design.formforge --print-check
+formforge design.formforge --export-3mf design.3mf --lay-out
+```
 
 ## AI Copilot
 
