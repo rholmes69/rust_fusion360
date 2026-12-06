@@ -43,7 +43,7 @@ pub fn robot_arm() -> Document {
     let table = d.add(FeatureKind::Cylinder { radius: "35".into(), height: "8".into(), axis: Axis::Y, position: p3("0", "base_h", "0"), op: BodyOp::NewBody, target: None });
     let table_b = body_id(table, 0);
     // the shoulder upright, joined onto the turntable
-    d.add(FeatureKind::Box { size: p3("w", "shoulder_h - base_h + w / 2", "8"), position: p3("0", "base_h + 4", "-8"), op: BodyOp::Join, target: Some(table_b) });
+    d.add(FeatureKind::Box { size: p3("w", "shoulder_h - base_h + w / 2", "8"), position: p3("0", "base_h + 4", "-8"), op: BodyOp::Join, target: Some(table_b), edges: Default::default() });
     d.add(FeatureKind::Cylinder { radius: "pin / 2".into(), height: "40".into(), axis: Axis::Z, position: p3("0", "shoulder_h", "-20"), op: BodyOp::Cut, target: Some(table_b) });
     let l1 = d.add(FeatureKind::RobotLink {
         length: "link1".into(),
@@ -82,7 +82,7 @@ pub fn robot_arm() -> Document {
         target: None,
     });
     // gripper pad at the wrist
-    d.add(FeatureKind::Box { size: p3("12", "30", "t"), position: p3("link1 + link2 + 10", "shoulder_h - 15", "t"), op: BodyOp::Join, target: Some(l2_b) });
+    d.add(FeatureKind::Box { size: p3("12", "30", "t"), position: p3("link1 + link2 + 10", "shoulder_h - 15", "t"), op: BodyOp::Join, target: Some(l2_b), edges: Default::default() });
     let mount = d.add(FeatureKind::ServoMount { servo: "MG996R".into(), thickness: "3".into(), margin: "5".into(), plane: PlaneKind::XZ, position: p3("0", "0", "80"), op: BodyOp::NewBody, target: None });
     name_body(&mut d, body_id(base, 0), "Base");
     name_body(&mut d, table_b, "Turntable");
@@ -120,7 +120,7 @@ pub fn servo_bracket() -> Document {
     sk.constraints.push(Constraint::Length { line: lines[4], value: "t".into() });
     sk.constraints.push(Constraint::Length { line: lines[5], value: "height".into() });
     let s = d.add(FeatureKind::Sketch(sk));
-    let ex = d.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "width".into(), direction: ExtrudeDir::Symmetric, op: BodyOp::NewBody, target: None });
+    let ex = d.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "width".into(), direction: ExtrudeDir::Symmetric, op: BodyOp::NewBody, target: None, edges: Default::default() });
     let b = body_id(ex, 0);
     // two screw holes through the base
     for z in ["-width / 4", "width / 4"] {

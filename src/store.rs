@@ -208,7 +208,7 @@ mod tests {
     fn component_parameter_override_changes_size() {
         let mut part = Document::default();
         part.params.push(model::Param { name: "w".into(), expr: "20".into(), comment: String::new() });
-        part.add(FeatureKind::Box { size: ["w".into(), "5".into(), "10".into()], position: model::s3([0.0; 3]), op: Default::default(), target: None });
+        part.add(FeatureKind::Box { size: ["w".into(), "5".into(), "10".into()], position: model::s3([0.0; 3]), op: Default::default(), target: None, edges: Default::default() });
         let mut doc = Document::default();
         doc.params.push(model::Param { name: "big".into(), expr: "50".into(), comment: String::new() });
         let mut values = std::collections::BTreeMap::new();
@@ -224,7 +224,7 @@ mod tests {
         let mut part = Document::default();
         part.params.push(model::Param { name: "w".into(), expr: "30".into(), comment: String::new() });
         part.params.push(model::Param { name: "h".into(), expr: "w / 2".into(), comment: String::new() });
-        part.add(FeatureKind::Box { size: ["w".into(), "4".into(), "h".into()], position: model::s3([0.0; 3]), op: Default::default(), target: None });
+        part.add(FeatureKind::Box { size: ["w".into(), "4".into(), "h".into()], position: model::s3([0.0; 3]), op: Default::default(), target: None, edges: Default::default() });
         let mut doc = Document::default();
         let mut values = std::collections::BTreeMap::new();
         values.insert("w".to_string(), "60".to_string());

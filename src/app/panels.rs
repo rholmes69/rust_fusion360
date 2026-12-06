@@ -89,6 +89,31 @@ fn op_edit(ui: &mut egui::Ui, salt: &str, op: &mut BodyOp, target: &mut Option<B
     }
 }
 
+/// Fillet / chamfer settings of an extrude or a box.
+fn edges_edit(ui: &mut egui::Ui, salt: &str, e: &mut model::Edges, vars: &Vars) {
+    let style = |ui: &mut egui::Ui, id: &str, chamfer: &mut bool| {
+        egui::ComboBox::from_id_salt(format!("{salt}{id}")).width(80.0).selected_text(if *chamfer { "Chamfer" } else { "Fillet" }).show_ui(ui, |ui| {
+            ui.selectable_value(chamfer, false, "Fillet");
+            ui.selectable_value(chamfer, true, "Chamfer");
+        });
+    };
+    let open = !e.is_default();
+    egui::CollapsingHeader::new("Fillet / chamfer").id_salt(format!("{salt}edges")).default_open(open).show(ui, |ui| {
+        row(ui, "Corners", |ui| {
+            style(ui, "c", &mut e.corner_chamfer);
+            expr_edit(ui, &mut e.corner, vars).on_hover_text("Rounds or bevels the edges that run along the height (0 = sharp)");
+        });
+        row(ui, "Face edges", |ui| {
+            style(ui, "e", &mut e.edge_chamfer);
+            expr_edit(ui, &mut e.edge, vars).on_hover_text("Rounds or bevels the edges around the top and/or bottom face (0 = sharp)");
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut e.top, "Top face");
+            ui.checkbox(&mut e.bottom, "Bottom face");
+        });
+    });
+}
+
 fn kind_short(k: &FeatureKind) -> &'static str {
     match k {
         FeatureKind::Sketch(_) => "SK",
@@ -807,7 +832,7 @@ impl App {
                     ui.label(RichText::new("No constraints yet. Use Dimension (D) and the CONSTRAIN buttons while editing.").weak());
                 }
             }
-            FeatureKind::Extrude { sketch, profiles, distance, direction, op, target } => {
+            FeatureKind::Extrude { sketch, profiles, distance, direction, op, target, edges } => {
                 sketch_pick(ui, sketch, &earlier_sketches);
                 profile_pick(ui, profiles, sketch_profiles.get(sketch).cloned().unwrap_or_default());
                 row(ui, "Distance", |ui| {
@@ -821,6 +846,7 @@ impl App {
                     });
                 });
                 op_edit(ui, "ex", op, target, &bodies);
+                edges_edit(ui, "ex", edges, &vars);
             }
             FeatureKind::Revolve { sketch, profiles, axis, angle, op, target } => {
                 sketch_pick(ui, sketch, &earlier_sketches);
@@ -845,11 +871,12 @@ impl App {
                 });
                 op_edit(ui, "rv", op, target, &bodies);
             }
-            FeatureKind::Box { size, position, op, target } => {
+            FeatureKind::Box { size, position, op, target, edges } => {
                 xyz(ui, "Size", size, &vars);
                 xyz(ui, "Position", position, &vars);
                 ui.label(RichText::new("Position is the centre of the bottom face.").weak());
                 op_edit(ui, "bx", op, target, &bodies);
+                edges_edit(ui, "bx", edges, &vars);
             }
             FeatureKind::Cylinder { radius, height, axis, position, op, target } => {
                 row(ui, "Radius", |ui| {
