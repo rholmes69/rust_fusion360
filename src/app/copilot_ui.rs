@@ -442,6 +442,17 @@ impl App {
         self.copilot.save_settings();
     }
 
+    /// View > Theme: applies the theme at once and saves it in the settings.
+    pub(super) fn set_theme(&mut self, ctx: &egui::Context, id: &str) {
+        crate::theme::apply(ctx, id);
+        self.copilot.settings.theme = id.to_string();
+        let name = crate::theme::THEMES.iter().find(|(k, _)| *k == id).map(|(_, n)| *n).unwrap_or(id);
+        self.status = match self.copilot.settings.save() {
+            Ok(()) => format!("Theme: {name}"),
+            Err(e) => format!("Theme: {name} (could not save settings: {e})"),
+        };
+    }
+
     pub(super) fn copilot_panel(&mut self, ctx: &egui::Context) {
         if !self.copilot.open {
             return;
@@ -552,10 +563,10 @@ impl App {
         });
         match &self.copilot.key_status {
             Some(Ok(t)) => {
-                ui.colored_label(Color32::from_rgb(120, 200, 120), t);
+                ui.colored_label(crate::theme::ink(120, 200, 120), t);
             }
             Some(Err(e)) => {
-                ui.colored_label(Color32::from_rgb(240, 110, 100), e);
+                ui.colored_label(crate::theme::ink(240, 110, 100), e);
             }
             None => {}
         }
@@ -649,10 +660,10 @@ impl App {
             }
             for e in &self.copilot.entries {
                 let (who, col) = match e.role {
-                    Role::User => ("You", Color32::from_rgb(150, 190, 255)),
-                    Role::Assistant => ("Copilot", Color32::from_rgb(140, 220, 160)),
+                    Role::User => ("You", crate::theme::ink(150, 190, 255)),
+                    Role::Assistant => ("Copilot", crate::theme::ink(140, 220, 160)),
                     Role::Note => ("", Color32::from_gray(150)),
-                    Role::Error => ("Error", Color32::from_rgb(240, 110, 100)),
+                    Role::Error => ("Error", crate::theme::ink(240, 110, 100)),
                 };
                 ui.add_space(4.0);
                 if !who.is_empty() {
@@ -672,9 +683,9 @@ impl App {
                 }
                 for l in &e.log {
                     let (tag, c) = match l.level {
-                        Level::Ok => ("ok", Color32::from_rgb(120, 200, 120)),
-                        Level::Warn => ("warning", Color32::from_rgb(230, 190, 90)),
-                        Level::Error => ("error", Color32::from_rgb(240, 110, 100)),
+                        Level::Ok => ("ok", crate::theme::ink(120, 200, 120)),
+                        Level::Warn => ("warning", crate::theme::ink(230, 190, 90)),
+                        Level::Error => ("error", crate::theme::ink(240, 110, 100)),
                     };
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(tag).small().color(c));

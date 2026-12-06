@@ -265,9 +265,9 @@ impl App {
         ui.vertical(|ui| {
             let se = self.sketch.as_ref().unwrap();
             let (txt, col) = match (&se.report, se.dof) {
-                (Some(r), _) if !r.ok() => (if let Some(e) = r.errors.first() { e.clone() } else { "Over-constrained: the constraints conflict".to_string() }, Color32::from_rgb(240, 110, 100)),
-                (_, Some(0)) => ("Fully constrained".to_string(), Color32::from_rgb(120, 220, 120)),
-                (_, Some(n)) => (format!("{n} degrees of freedom left"), Color32::from_gray(200)),
+                (Some(r), _) if !r.ok() => (if let Some(e) = r.errors.first() { e.clone() } else { "Over-constrained: the constraints conflict".to_string() }, crate::theme::ink(240, 110, 100)),
+                (_, Some(0)) => ("Fully constrained".to_string(), crate::theme::ink(120, 220, 120)),
+                (_, Some(n)) => (format!("{n} degrees of freedom left"), crate::theme::ink(200, 200, 200)),
                 _ => (String::new(), Color32::GRAY),
             };
             ui.label(egui::RichText::new(txt).color(col));
@@ -773,7 +773,7 @@ impl App {
                 r.request_focus();
                 match expr::eval(&text, vars) {
                     Ok(v) => ui.label(egui::RichText::new(format!("= {}", expr::fmt(v))).weak()),
-                    Err(e) => ui.label(egui::RichText::new(e).color(Color32::from_rgb(240, 110, 100))),
+                    Err(e) => ui.label(egui::RichText::new(e).color(crate::theme::ink(240, 110, 100))),
                 };
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
                     done = true;

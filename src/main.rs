@@ -25,6 +25,7 @@ mod shell;
 mod sketch;
 mod solid;
 mod store;
+mod theme;
 mod three_mf;
 
 use eframe::egui;

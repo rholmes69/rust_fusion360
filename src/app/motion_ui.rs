@@ -5,7 +5,7 @@ use super::App;
 use crate::geo::Geo;
 use crate::model::{BodyId, JointKind};
 use crate::motion::{self, Reach, Scene};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
@@ -220,10 +220,10 @@ impl App {
             });
             if self.motion.live {
                 if self.motion.hits.is_empty() {
-                    ui.colored_label(Color32::from_rgb(120, 220, 120), "No collisions in this pose.");
+                    ui.colored_label(crate::theme::ink(120, 220, 120), "No collisions in this pose.");
                 }
                 for &(a, b) in &self.motion.hits {
-                    ui.colored_label(Color32::from_rgb(240, 90, 90), format!("{} hits {}", self.body_name(a), self.body_name(b)));
+                    ui.colored_label(crate::theme::ink(240, 90, 90), format!("{} hits {}", self.body_name(a), self.body_name(b)));
                 }
             }
             ui.horizontal(|ui| {

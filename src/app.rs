@@ -18,7 +18,7 @@ use crate::geo::Geo;
 use crate::model::{self, Axis, BodyId, BodyOp, Document, ExtrudeDir, FeatureId, FeatureKind, Joint, JointKind, Model, PatternKind, Replayer, RevolveAxis};
 use crate::render::{RenderMesh, Renderer};
 use crate::sketch::{PlaneKind, Sketch};
-use eframe::egui::{self, Color32, Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers};
 use glam::Vec3;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -92,10 +92,8 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>, sample: Option<String>, copilot_prompt: Option<String>, copilot_model: Option<String>) -> Self {
         let gl = cc.gl.as_ref().expect("FormForge needs the glow (OpenGL) renderer");
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.visuals = egui::Visuals::dark();
-        style.spacing.item_spacing = egui::vec2(6.0, 5.0);
-        cc.egui_ctx.set_style(style);
+        cc.egui_ctx.all_styles_mut(|s| s.spacing.item_spacing = egui::vec2(6.0, 5.0));
+        crate::theme::apply(&cc.egui_ctx, crate::theme::known(&crate::settings::Settings::load().theme));
         let mut app = App {
             doc: Document::default(),
             committed: Document::default(),
@@ -709,7 +707,7 @@ impl eframe::App for App {
         self.ribbon(ctx);
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&self.status).color(Color32::from_gray(200)));
+                ui.label(egui::RichText::new(&self.status).color(ui.visuals().text_color()));
             });
         });
         self.timeline(ctx);

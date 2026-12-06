@@ -29,6 +29,8 @@ pub struct Settings {
     /// Agent access: the MCP server on 127.0.0.1 (off by default).
     pub mcp_enabled: bool,
     pub mcp_port: u16,
+    /// Colour theme id (see `theme::THEMES`).
+    pub theme: String,
 }
 
 impl Default for Settings {
@@ -46,6 +48,7 @@ impl Default for Settings {
             print: Default::default(),
             mcp_enabled: false,
             mcp_port: 8765,
+            theme: crate::theme::DEFAULT.into(),
         }
     }
 }

@@ -127,9 +127,9 @@ impl App {
                 for (id, name, c) in &list {
                     let worst = c.worst(&s);
                     let (icon, color) = match worst {
-                        Level::Ok => ("OK", Color32::from_rgb(120, 220, 120)),
-                        Level::Warn => ("!", Color32::from_rgb(240, 190, 80)),
-                        Level::Error => ("X", Color32::from_rgb(240, 90, 90)),
+                        Level::Ok => ("OK", crate::theme::ink(120, 220, 120)),
+                        Level::Warn => ("!", crate::theme::ink(240, 190, 80)),
+                        Level::Error => ("X", crate::theme::ink(240, 90, 90)),
                     };
                     ui.horizontal(|ui| {
                         ui.colored_label(color, RichText::new(icon).strong());
@@ -141,8 +141,8 @@ impl App {
                     for (l, m) in c.messages(&s) {
                         let color = match l {
                             Level::Ok => Color32::GRAY,
-                            Level::Warn => Color32::from_rgb(240, 190, 80),
-                            Level::Error => Color32::from_rgb(240, 90, 90),
+                            Level::Warn => crate::theme::ink(240, 190, 80),
+                            Level::Error => crate::theme::ink(240, 90, 90),
                         };
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(18.0);
