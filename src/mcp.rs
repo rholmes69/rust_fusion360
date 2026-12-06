@@ -167,6 +167,9 @@ pub fn call_tool(host: &mut dyn Host, name: &str, args: &Value) -> Value {
             }
             let format = arg(args, "format").map(str::to_ascii_lowercase).or_else(|| path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase())).unwrap_or_default();
             let bodies = crate::print::bodies(&doc, &m, None);
+            if bodies.is_empty() && matches!(format.as_str(), "stl" | "obj" | "3mf") {
+                return error_result("nothing to export: there are no visible bodies");
+            }
             let mut all = crate::geo::Geo::default();
             for b in &bodies {
                 all.merge(&b.geo);
@@ -470,6 +473,21 @@ mod tests {
         assert!(h.doc.features.is_empty());
         call(&mut h, 9, "tools/call", json!({"name": "open_design", "arguments": {"path": saved.display().to_string()}}));
         assert_eq!(h.doc.features.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_design_export_is_refused() {
+        let mut h = host(true);
+        let dir = std::env::temp_dir().join(format!("ff_mcp_empty_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, f) in ["empty.stl", "empty.obj", "empty.3mf"].iter().enumerate() {
+            let p = dir.join(f);
+            let r = call(&mut h, i as u64 + 1, "tools/call", json!({"name": "export", "arguments": {"path": p.display().to_string()}}));
+            assert_eq!(r["result"]["isError"], true, "{r}");
+            assert!(r.to_string().contains("no visible bodies"), "{r}");
+            assert!(!p.exists(), "{f} should not be written");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

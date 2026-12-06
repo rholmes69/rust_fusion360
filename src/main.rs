@@ -260,6 +260,9 @@ fn export_stl(argv: &[String], i: usize) -> Result<String, String> {
         }
         all.merge(&g);
     }
+    if all.triangles().is_empty() {
+        return Err("nothing to export: there are no visible bodies".into());
+    }
     io::write_atomic(std::path::Path::new(out), &io::export_stl(&all)).map_err(|e| format!("could not write {out}: {e}"))?;
     Ok(format!("wrote {out}: {} bodies, {} triangles", m.bodies.len(), all.triangles().len()))
 }
