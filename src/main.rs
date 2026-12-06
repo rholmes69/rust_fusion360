@@ -12,6 +12,7 @@ mod hardware;
 mod ik;
 mod io;
 mod llm;
+mod mcp;
 mod model;
 mod motion;
 mod multiview;
@@ -36,6 +37,7 @@ fn main() -> eframe::Result<()> {
     //           | --print-check <design.formforge>
     //           | --collisions <design.formforge>
     //           | --bom <design.formforge>   | --drawing <out.svg> <design.formforge>
+    //           | --mcp [design.formforge] [--mcp-write]   (MCP server on stdio, no window)
     //           | --generate-arm <out.formforge> [--links 120,100] [--servo MG996R] [--payload 100]
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = argv.iter().position(|a| a == "--export-stl") {
@@ -61,6 +63,22 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(1);
             }
         }
+    }
+    if argv.iter().any(|a| a == "--mcp") {
+        let path = argv.iter().find(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
+        let doc = match &path {
+            Some(p) => match model::Document::load(p) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("formforge --mcp: {e}");
+                    std::process::exit(1);
+                }
+            },
+            None => model::Document::default(),
+        };
+        let mut host = mcp::Headless { doc, path, writes: argv.iter().any(|a| a == "--mcp-write") };
+        mcp::serve_stdio(&mut host);
+        std::process::exit(0);
     }
     if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check" || a == "--collisions" || a == "--bom" || a == "--drawing") {
         match print_cli(&argv, i) {

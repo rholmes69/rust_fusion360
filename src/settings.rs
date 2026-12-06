@@ -26,6 +26,9 @@ pub struct Settings {
     pub budget_usd: f64,
     /// Printer limits for the Print Check.
     pub print: crate::print::PrintSettings,
+    /// Agent access: the MCP server on 127.0.0.1 (off by default).
+    pub mcp_enabled: bool,
+    pub mcp_port: u16,
 }
 
 impl Default for Settings {
@@ -41,6 +44,8 @@ impl Default for Settings {
             fast_model: String::new(),
             budget_usd: 1.0,
             print: Default::default(),
+            mcp_enabled: false,
+            mcp_port: 8765,
         }
     }
 }
