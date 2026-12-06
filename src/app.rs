@@ -9,6 +9,7 @@ mod views_ui;
 mod print_ui;
 mod motion_ui;
 mod arm_ui;
+mod bom_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -83,6 +84,7 @@ pub struct App {
     pub print: print_ui::PrintState,
     pub motion: motion_ui::MotionState,
     pub arm: arm_ui::ArmState,
+    pub bom: bom_ui::BomState,
 }
 
 impl App {
@@ -127,6 +129,7 @@ impl App {
             print: Default::default(),
             motion: Default::default(),
             arm: Default::default(),
+            bom: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -721,6 +724,7 @@ impl eframe::App for App {
         self.print_window(ctx);
         self.motion_window(ctx);
         self.arm_window(ctx);
+        self.bom_window(ctx);
         self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {

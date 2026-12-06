@@ -151,6 +151,25 @@ with a 2 mm wall, open at the top", "add a 3 mm gusset in the corner").
 From the command line, `formforge --generate-arm arm.formforge --links 150,120,80 --servo MG996R
 --payload 200` writes a generated arm and prints the torque check.
 
+## Bill of materials and drawing
+
+**BOM & Drawing** (ribbon, next to Print Check) lists what it takes to build the design:
+
+- **Printed parts**, one line each, with material, and a rough mass as printed, print time and
+  filament length (0.8 mm walls, 20 % infill, 8 mm3/s). Set a body's material in its properties;
+  aluminium and steel parts are listed as machined, with their solid mass.
+- **Hardware** (screws, nuts, washers, standoffs, bearings, shafts, servos and horns) grouped
+  into one line per size with a quantity. Metal parts are weighed as steel (standoffs as brass,
+  horns as plastic), and servos use their datasheet mass.
+- Totals for mass, print time and filament. **Export CSV** or **Export Markdown** for a
+  spreadsheet or a README.
+- **Export drawing (SVG)**: an A3 sheet with front, top and right views (hidden edges dashed) and
+  overall dimensions, an iso view with numbered balloons that match the BOM, the BOM table and a
+  title block. Open it in a browser or print it.
+
+From the command line: `formforge --bom design.formforge` prints the BOM (`--parts` opens the window at start), and
+`formforge --drawing sheet.svg design.formforge` writes the drawing.
+
 ## AI Copilot
 
 Open it with **AI Copilot** on the ribbon or **Ctrl+K**.

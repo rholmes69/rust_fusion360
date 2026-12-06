@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod bom;
 mod camera;
 mod copilot;
 mod csg;
@@ -29,11 +30,12 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // formforge [design.formforge] [--sample <name>] [--copilot "<prompt>"] [--copilot-model <model>]
-    //           [--pictures <a.png> <b.jpg> ...] [--print] [--motion] [--arm]
+    //           [--pictures <a.png> <b.jpg> ...] [--print] [--motion] [--arm] [--parts]
     //           | --export-stl <out.stl> <design.formforge>
     //           | --export-3mf <out.3mf> <design.formforge> [--lay-out]
     //           | --print-check <design.formforge>
     //           | --collisions <design.formforge>
+    //           | --bom <design.formforge>   | --drawing <out.svg> <design.formforge>
     //           | --generate-arm <out.formforge> [--links 120,100] [--servo MG996R] [--payload 100]
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = argv.iter().position(|a| a == "--export-stl") {
@@ -60,7 +62,7 @@ fn main() -> eframe::Result<()> {
             }
         }
     }
-    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check" || a == "--collisions") {
+    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check" || a == "--collisions" || a == "--bom" || a == "--drawing") {
         match print_cli(&argv, i) {
             Ok(msg) => {
                 println!("{}", msg.trim_end());
@@ -81,6 +83,7 @@ fn main() -> eframe::Result<()> {
     let mut open_print = false;
     let mut open_motion = false;
     let mut open_arm = false;
+    let mut open_bom = false;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
         if in_pictures && !a.starts_with("--") {
@@ -93,6 +96,7 @@ fn main() -> eframe::Result<()> {
             "--print" => open_print = true,
             "--motion" => open_motion = true,
             "--arm" => open_arm = true,
+            "--parts" => open_bom = true,
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
             "--copilot-model" => copilot_model = args.next(),
@@ -114,6 +118,7 @@ fn main() -> eframe::Result<()> {
             }
             a.motion.open = open_motion;
             a.arm.open = open_arm;
+            a.bom.open = open_bom;
             if open_print {
                 a.print.open = true;
                 a.print.highlight = true;
@@ -168,6 +173,20 @@ fn cli_doc(argv: &[String], skip: &[usize]) -> Result<model::Document, String> {
 /// writes one object per visible body (`--lay-out` turns and sets them out on the bed).
 /// Printer limits come from the user's settings.
 fn print_cli(argv: &[String], i: usize) -> Result<String, String> {
+    if argv[i] == "--bom" {
+        let doc = cli_doc(argv, &[i])?;
+        let m = model::replay(&doc);
+        return Ok(bom::to_markdown("design", &bom::bom(&doc, &m)));
+    }
+    if argv[i] == "--drawing" {
+        let out = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give an .svg path after --drawing")?;
+        let doc = cli_doc(argv, &[i, i + 1])?;
+        let m = model::replay(&doc);
+        let title = std::path::Path::new(out).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let svg = bom::drawing_svg(&doc, &m, &title, &store::format_time(store::now()));
+        io::write_atomic(std::path::Path::new(out), svg.as_bytes()).map_err(|e| format!("could not write {out}: {e}"))?;
+        return Ok(format!("wrote {out}"));
+    }
     if argv[i] == "--collisions" {
         let doc = cli_doc(argv, &[i])?;
         let m = model::replay(&doc);
