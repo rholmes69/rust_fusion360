@@ -212,7 +212,7 @@ fn describe_image(agent: &ureq::Agent, host: &str, model: &str, image_b64: &str,
 }
 
 /// Asks a vision model about one picture; returns (text, usage).
-fn describe_with(agent: &ureq::Agent, host: &str, model: &str, image_b64: &str, prompt: &str) -> Result<(String, Option<Usage>), String> {
+pub(crate) fn describe_with(agent: &ureq::Agent, host: &str, model: &str, image_b64: &str, prompt: &str) -> Result<(String, Option<Usage>), String> {
     let usage;
     let text = if openrouter::is_remote(model) {
         let (msg, u) = openrouter::complete(agent, model, &[openrouter::image_message(prompt, image_b64)], &openrouter::Opts { temperature: 0.2, ..Default::default() })?;

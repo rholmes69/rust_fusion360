@@ -5,6 +5,7 @@ mod hardware_ui;
 mod panels;
 mod sketch_ui;
 mod store_ui;
+mod views_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -73,6 +74,7 @@ pub struct App {
     last_title: String,
     pub files: store_ui::StoreState,
     pub hw: hardware_ui::HardwareState,
+    pub views: views_ui::ViewsState,
 }
 
 impl App {
@@ -113,6 +115,7 @@ impl App {
             last_title: String::new(),
             files: store_ui::StoreState::new(crate::store::Store::user()),
             hw: Default::default(),
+            views: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -660,7 +663,10 @@ impl eframe::App for App {
             self.end_autosave();
         }
         self.poll_copilot();
-        self.copilot_drops(ctx);
+        self.poll_views();
+        if !self.views_drops(ctx) {
+            self.copilot_drops(ctx);
+        }
         self.run_pending_copilot();
         self.tick_animation(ctx);
         self.shortcuts(ctx);
@@ -684,6 +690,7 @@ impl eframe::App for App {
         self.versions_window(ctx);
         self.library_window(ctx);
         self.hardware_window(ctx);
+        self.views_window(ctx);
         self.recovery_window(ctx);
 
         if let Some(se) = &mut self.sketch {

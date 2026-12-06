@@ -146,7 +146,7 @@ impl CopilotState {
         Ok(())
     }
 
-    fn vision_model(&self) -> Option<String> {
+    pub fn vision_model(&self) -> Option<String> {
         if !self.settings.vision_model.is_empty() {
             return Some(self.settings.vision_model.clone());
         }
@@ -321,6 +321,11 @@ impl App {
     }
 
     pub(super) fn send_copilot(&mut self, prompt: String) {
+        self.send_copilot_with(prompt, None);
+    }
+
+    /// Sends a request; `model` overrides the chosen builder (and skips fast-model routing).
+    pub(super) fn send_copilot_with(&mut self, prompt: String, model_override: Option<String>) {
         let prompt = prompt.trim().to_string();
         if prompt.is_empty() || self.copilot.busy {
             return;
@@ -329,7 +334,7 @@ impl App {
         self.copilot.scroll_to_end = true;
         let selected = self.selected_body();
         // instant rules for simple requests (no model, works offline)
-        if self.copilot.pictures.is_empty() {
+        if self.copilot.pictures.is_empty() && model_override.is_none() {
             if let Some(cmds) = copilot::parse_simple(&prompt) {
                 self.copilot.batch = Batch::new(&self.doc, &self.model, selected);
                 self.copilot.entries.push(ChatEntry { role: Role::Assistant, text: "Done.".into(), log: vec![], meta: "instant (no model)".into() });
@@ -338,13 +343,13 @@ impl App {
                 return;
             }
         }
-        let Some(builder) = self.copilot.current_model() else {
+        let Some(builder) = model_override.clone().or_else(|| self.copilot.current_model()) else {
             self.copilot.note(Role::Error, format!("No model available. Start Ollama and `ollama pull {}`, or add an OpenRouter key and a cloud model in the settings.", llm::RECOMMENDED_MODEL));
             return;
         };
         // routing: small edits go to the fast model when one is set
         let fast = self.copilot.settings.fast_model.clone();
-        let model = if !fast.is_empty() && fast != builder && self.copilot.pictures.is_empty() && copilot::is_quick_edit(&prompt, self.doc.features.is_empty()) {
+        let model = if model_override.is_none() && !fast.is_empty() && fast != builder && self.copilot.pictures.is_empty() && copilot::is_quick_edit(&prompt, self.doc.features.is_empty()) {
             self.copilot.note(Role::Note, format!("Quick edit: asking the fast model {}", openrouter::model_id(&fast)));
             fast
         } else {
