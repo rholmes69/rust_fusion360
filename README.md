@@ -40,6 +40,8 @@ independent, original project.
   area, size and a watertight (printable) check per body.
 - **Files**: `.formforge` designs (versioned JSON, atomic save), STL / OBJ import, STL,
   OBJ and 3MF export (one object per body, with colours) of the bodies as posed.
+- **Motion study**: keyframed joint motion, collision checks through joint ranges and the
+  motion, and the reach envelope of an arm.
 - **Print check**: thin walls, overhangs, bridges, bed fit and the best print orientation,
   highlighted in the viewport.
 - **Autosave and recovery**: unsaved work is written to `%APPDATA%\FormForge\autosave`
@@ -93,6 +95,23 @@ From the command line:
 formforge design.formforge --print-check
 formforge design.formforge --export-3mf design.3mf --lay-out
 ```
+
+## Motion study
+
+**Motion Study** (ribbon, ASSEMBLE) drives the joints and checks the moving design:
+
+- **Sliders** for every joint, and a **timeline**: pose the joints, **Set key here**, move on in
+  time, pose again and key again. **Play** eases between the keys (and loops); the time slider
+  scrubs. The keys are saved in the design.
+- **Collisions**: with **Check while moving** on, bodies that run into each other turn red as you
+  drag or play. **Sweep joint ranges** moves each joint through its whole range and reports where
+  bodies collide ("Forearm hits Base when Elbow is -150.0 to -95.0 deg"); **Sweep timeline** does
+  the same for the keyed motion. Faces that only touch don't count, and pairs joined by a joint
+  (they share a pin) are left out unless you untick **Ignore jointed pairs**.
+- **Reach**: pick the tip body and **Show reach** to mark every place the tip can get to through
+  the joint ranges, with the farthest reach from the first joint.
+
+From the command line, `formforge design.formforge --collisions` prints the same checks.
 
 ## AI Copilot
 

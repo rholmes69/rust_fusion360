@@ -330,6 +330,9 @@ impl App {
                     if ui.add_enabled(!self.doc.joints.is_empty(), egui::Button::new(label)).on_hover_text("Sweep every joint through its range").clicked() {
                         act = Some("Animate");
                     }
+                    if ui.selectable_label(self.motion.open, "Motion Study").on_hover_text("Keyframe the joints, play the motion, find collisions and show the reach").clicked() {
+                        act = Some("Motion");
+                    }
                 });
                 group(ui, "INSERT", &mut |ui| {
                     if ui.button("Hardware").on_hover_text("Screws, nuts, washers, standoffs, bearings, shafts, servos and horns").clicked() {
@@ -366,6 +369,7 @@ impl App {
                     Some(k @ ("Gear" | "ServoMount" | "RobotLink")) => self.add_robot_part(k),
                     Some("Joint") => self.add_joint(),
                     Some("Animate") => self.toggle_animation(ui.ctx()),
+                    Some("Motion") => self.motion.open = !self.motion.open,
                     Some("Params") => self.sel = Sel::Params,
                     Some("Library") => self.open_library(),
                     Some("Hardware") => self.hw.open = true,

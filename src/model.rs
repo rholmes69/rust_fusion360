@@ -420,6 +420,9 @@ pub struct Document {
     /// Named snapshots of this design (each without its own versions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<Version>,
+    /// Keyframed joint values for the motion study.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motion: Vec<crate::motion::Keyframe>,
 }
 
 /// A named snapshot of a design.
@@ -433,7 +436,7 @@ pub struct Version {
 
 impl Default for Document {
     fn default() -> Self {
-        Document { version: FORMAT_VERSION, params: vec![], features: vec![], marker: None, joints: vec![], appearance: BTreeMap::new(), next_id: 1, versions: vec![] }
+        Document { version: FORMAT_VERSION, params: vec![], features: vec![], marker: None, joints: vec![], appearance: BTreeMap::new(), next_id: 1, versions: vec![], motion: vec![] }
     }
 }
 

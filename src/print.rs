@@ -371,7 +371,11 @@ pub fn orientation(g: &Geo, down: Vec3, s: &PrintSettings) -> Orientation {
     let support_area = unsupported.iter().chain(&overhang).map(|&i| f.area[i]).sum::<f32>() + 0.0;
     let contact_area = (0..r.prims.len()).filter(|&i| on_bed(&r, &f, i, lo.y)).map(|i| f.area[i]).sum::<f32>() + 0.0;
     // + 0.0 keeps "-0.00" out of the label
-    let label = axis_label(down).map(str::to_string).unwrap_or_else(|| format!("lying on its flat face that now points ({:.2}, {:.2}, {:.2})", down.x + 0.0, down.y + 0.0, down.z + 0.0));
+    let label = axis_label(down).map(str::to_string).unwrap_or_else(|| {
+        // rounded first so tiny negatives don't print as "-0.00"
+        let r = |v: f32| (v * 100.0).round() / 100.0 + 0.0;
+        format!("lying on its flat face that now points ({:.2}, {:.2}, {:.2})", r(down.x), r(down.y), r(down.z))
+    });
     Orientation { down, rot, label, support_area, contact_area, size: hi - lo }
 }
 
