@@ -8,6 +8,13 @@ timeline, and drive everything from named parameters, so a design stays editable
 workflow is inspired by professional parametric CAD tools; FormForge is an
 independent, original project.
 
+## Documentation
+
+- [User help](docs/user/README.md): getting started, every feature, keyboard and mouse, the AI Copilot,
+  printing and export, troubleshooting.
+- [Developer docs](docs/dev/README.md): architecture, file formats, building and testing, extending
+  FormForge, and how the AI integration works.
+
 ## Features
 
 - **Sketches** on the top, front or side plane (with an offset): lines, rectangles,
