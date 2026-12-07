@@ -3,7 +3,7 @@
 
 use super::App;
 use crate::mcp::{self, HttpServer, Request};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
@@ -139,11 +139,11 @@ impl App {
                 changed |= ui.add_enabled(!self.copilot.settings.mcp_enabled, egui::DragValue::new(&mut self.copilot.settings.mcp_port).range(1024..=65535)).changed();
             });
             if let Some(e) = &self.mcp.error {
-                ui.colored_label(Color32::from_rgb(240, 90, 90), e);
+                ui.colored_label(crate::theme::ink(240, 90, 90), e);
             }
             match &self.mcp.server {
                 Some((s, _)) => {
-                    ui.colored_label(Color32::from_rgb(120, 220, 120), format!("Listening: http://127.0.0.1:{}/mcp", s.port));
+                    ui.colored_label(crate::theme::ink(120, 220, 120), format!("Listening: http://127.0.0.1:{}/mcp", s.port));
                 }
                 None => {
                     ui.label(RichText::new("Not listening.").weak());

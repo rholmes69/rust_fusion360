@@ -116,6 +116,8 @@ pub struct FrameData {
     /// Spacing of the fine grid lines (the bold ones are 10x).
     pub grid_step: f32,
     pub show_edges: bool,
+    /// Background colour (from the theme).
+    pub bg: [f32; 3],
 }
 
 struct Buf {
@@ -317,7 +319,7 @@ impl Renderer {
                 }
             }
 
-            gl.clear_color(0.235, 0.245, 0.27, 1.0);
+            gl.clear_color(f.bg[0], f.bg[1], f.bg[2], 1.0);
             gl.depth_mask(true);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.enable(glow::DEPTH_TEST);

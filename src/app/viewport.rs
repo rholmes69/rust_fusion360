@@ -173,7 +173,7 @@ impl App {
 
     pub(super) fn viewport_ui(&mut self, ui: &mut egui::Ui) {
         // toolbar
-        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).fill(Color32::from_rgb(44, 46, 52)).show(ui, |ui| {
+        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)).fill(ui.visuals().window_fill).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.toggle_value(&mut self.show_edges, "Edges").on_hover_text("Outline edges");
                 ui.toggle_value(&mut self.show_wire, "Wireframe").on_hover_text("W");
@@ -276,6 +276,7 @@ impl App {
             grid_half: (self.cam.dist * 3.0).clamp(100.0, 20000.0),
             grid_step: step,
             show_edges: self.show_edges,
+            bg: crate::theme::viewport_bg(&self.copilot.settings.theme),
         };
         let renderer = self.renderer.clone();
         let cb = eframe::egui_glow::CallbackFn::new(move |_info, painter| {

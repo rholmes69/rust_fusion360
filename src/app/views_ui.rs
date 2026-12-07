@@ -6,7 +6,7 @@ use super::App;
 use crate::llm;
 use crate::multiview::{self, PartRow, MAX_VIEWS, VIEW_TAGS};
 use crate::openrouter::{self, Usage};
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::sync::mpsc::{channel, Receiver};
 
 pub struct View {
@@ -292,7 +292,7 @@ impl App {
                                     remove = Some(i);
                                 }
                             });
-                            let state = if !v.error.is_empty() { RichText::new("error").color(Color32::from_rgb(240, 120, 110)) } else if v.text.is_empty() { RichText::new("not read yet").weak() } else { RichText::new("read").color(Color32::from_rgb(120, 210, 140)) };
+                            let state = if !v.error.is_empty() { RichText::new("error").color(crate::theme::ink(240, 120, 110)) } else if v.text.is_empty() { RichText::new("not read yet").weak() } else { RichText::new("read").color(crate::theme::ink(120, 210, 140)) };
                             ui.label(state).on_hover_text(if v.error.is_empty() { v.name.clone() } else { v.error.clone() });
                         });
                     }

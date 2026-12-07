@@ -4,7 +4,7 @@
 use super::{App, Pending};
 use crate::ik::{self, ArmSpec, JointLoad};
 use crate::model::BodyId;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use glam::Vec3;
 
 pub struct ArmState {
@@ -109,7 +109,7 @@ impl App {
                 create = ui.button("Create arm").on_hover_text("Replace the current design with the generated arm (asks to save first)").clicked();
             });
             if let Some(e) = &self.arm.error {
-                ui.colored_label(Color32::from_rgb(240, 90, 90), e);
+                ui.colored_label(crate::theme::ink(240, 90, 90), e);
             }
             if !self.arm.loads.is_empty() {
                 egui::Grid::new("armloads").num_columns(4).striped(true).show(ui, |ui| {
@@ -122,9 +122,9 @@ impl App {
                         ui.label(format!("{:.2} kg cm", l.torque));
                         ui.label(format!("{:.1} kg cm ({:.1}x)", l.stall, l.margin()));
                         let c = match l.verdict() {
-                            "ok" => Color32::from_rgb(120, 220, 120),
-                            "too weak" => Color32::from_rgb(240, 90, 90),
-                            _ => Color32::from_rgb(240, 190, 80),
+                            "ok" => crate::theme::ink(120, 220, 120),
+                            "too weak" => crate::theme::ink(240, 90, 90),
+                            _ => crate::theme::ink(240, 190, 80),
                         };
                         ui.colored_label(c, l.verdict());
                         ui.end_row();

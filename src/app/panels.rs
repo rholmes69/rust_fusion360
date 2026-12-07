@@ -6,18 +6,20 @@ use crate::model::{self, Axis, BodyId, BodyOp, ExtrudeDir, FeatureId, FeatureKin
 use crate::sketch::{Entity, PlaneKind};
 use eframe::egui::{self, Color32, RichText};
 
-const ERR: Color32 = Color32::from_rgb(240, 110, 100);
+fn err_color() -> Color32 {
+    crate::theme::ink(240, 110, 100)
+}
 
 /// A text field for an expression, with its value (or error) next to it.
 fn expr_edit(ui: &mut egui::Ui, v: &mut String, vars: &Vars) -> egui::Response {
     let ok = expr::eval(v, vars);
-    let r = ui.add(egui::TextEdit::singleline(v).desired_width(90.0).text_color_opt(ok.is_err().then_some(ERR)));
+    let r = ui.add(egui::TextEdit::singleline(v).desired_width(90.0).text_color_opt(ok.is_err().then_some(err_color())));
     match ok {
         Ok(x) if v.trim() != expr::fmt(x) => {
             ui.label(RichText::new(format!("= {}", expr::fmt(x))).weak());
         }
         Err(e) => {
-            ui.label(RichText::new("?").color(ERR)).on_hover_text(e);
+            ui.label(RichText::new("?").color(err_color())).on_hover_text(e);
         }
         _ => {}
     }
@@ -136,12 +138,12 @@ fn kind_short(k: &FeatureKind) -> &'static str {
 
 fn kind_color(k: &FeatureKind) -> Color32 {
     match k {
-        FeatureKind::Sketch(_) => Color32::from_rgb(120, 180, 250),
-        FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } => Color32::from_rgb(250, 170, 80),
-        FeatureKind::Gear { .. } | FeatureKind::ServoMount { .. } | FeatureKind::RobotLink { .. } => Color32::from_rgb(130, 220, 150),
-        FeatureKind::Hardware { .. } | FeatureKind::ScrewHole { .. } => Color32::from_rgb(240, 200, 110),
-        FeatureKind::Move { .. } | FeatureKind::Pattern { .. } | FeatureKind::Mirror { .. } | FeatureKind::Combine { .. } => Color32::from_rgb(200, 150, 240),
-        _ => Color32::from_rgb(220, 220, 220),
+        FeatureKind::Sketch(_) => crate::theme::ink(120, 180, 250),
+        FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } => crate::theme::ink(250, 170, 80),
+        FeatureKind::Gear { .. } | FeatureKind::ServoMount { .. } | FeatureKind::RobotLink { .. } => crate::theme::ink(130, 220, 150),
+        FeatureKind::Hardware { .. } | FeatureKind::ScrewHole { .. } => crate::theme::ink(240, 200, 110),
+        FeatureKind::Move { .. } | FeatureKind::Pattern { .. } | FeatureKind::Mirror { .. } | FeatureKind::Combine { .. } => crate::theme::ink(200, 150, 240),
+        _ => crate::theme::ink(220, 220, 220),
     }
 }
 
@@ -242,6 +244,14 @@ impl App {
                     ui.checkbox(&mut self.show_wire, "Wireframe (W)");
                     ui.checkbox(&mut self.show_grid, "Grid (G)");
                     ui.checkbox(&mut self.show_sketches, "Sketches");
+                    ui.menu_button("Theme", |ui| {
+                        for (id, label) in crate::theme::THEMES {
+                            if ui.radio(crate::theme::known(&self.copilot.settings.theme) == id, label).clicked() {
+                                self.set_theme(ui.ctx(), id);
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.separator();
                     if ui.button(if self.copilot.open { "Hide AI Copilot (Ctrl+K)" } else { "AI Copilot (Ctrl+K)" }).clicked() {
                         self.toggle_copilot();
@@ -270,12 +280,12 @@ impl App {
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8, 6))).show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if self.sketch.is_some() {
-                    ui.label(RichText::new("SKETCH").strong().color(Color32::from_rgb(255, 210, 90)));
+                    ui.label(RichText::new("SKETCH").strong().color(crate::theme::ink(255, 210, 90)));
                     ui.separator();
                     self.sketch_palette(ui);
                     return;
                 }
-                ui.label(RichText::new("DESIGN").strong().color(Color32::from_rgb(120, 180, 250)));
+                ui.label(RichText::new("DESIGN").strong().color(crate::theme::ink(120, 180, 250)));
                 ui.separator();
                 let group = |ui: &mut egui::Ui, title: &str, f: &mut dyn FnMut(&mut egui::Ui)| {
                     ui.vertical(|ui| {
@@ -492,7 +502,7 @@ impl App {
                             let err = self.model.errors.get(&f.id);
                             let mut text = RichText::new(format!("{} {}", kind_short(&f.kind), f.name)).color(kind_color(&f.kind));
                             if err.is_some() {
-                                text = text.color(ERR);
+                                text = text.color(err_color());
                             }
                             if f.suppressed {
                                 text = text.strikethrough().weak();
@@ -622,7 +632,7 @@ impl App {
         ui.label("Click a body, a timeline feature or a joint to edit it here.");
         ui.label("Every value field accepts expressions with your parameters, e.g. width / 2 + 3 mm.");
         for e in &self.model.param_errors {
-            ui.colored_label(ERR, e);
+            ui.colored_label(err_color(), e);
         }
     }
 
@@ -639,11 +649,11 @@ impl App {
             ui.end_row();
             for (i, p) in self.doc.params.iter_mut().enumerate() {
                 let good = expr::valid_name(&p.name);
-                ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(80.0).text_color_opt((!good).then_some(ERR)));
+                ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(80.0).text_color_opt((!good).then_some(err_color())));
                 ui.add(egui::TextEdit::singleline(&mut p.expr).desired_width(90.0));
                 match vars.get(&p.name) {
                     Some(v) => ui.label(expr::fmt(*v)),
-                    None => ui.colored_label(ERR, "?"),
+                    None => ui.colored_label(err_color(), "?"),
                 };
                 if ui.small_button("x").on_hover_text("Delete").clicked() {
                     remove = Some(i);
@@ -658,7 +668,7 @@ impl App {
             self.doc.params.remove(i);
         }
         for e in errors {
-            ui.colored_label(ERR, e);
+            ui.colored_label(err_color(), e);
         }
         if ui.button("Add parameter").clicked() {
             let mut k = self.doc.params.len() + 1;
@@ -725,9 +735,9 @@ impl App {
             ui.end_row();
             ui.label("Watertight");
             if b.geo.is_closed_manifold() {
-                ui.colored_label(Color32::from_rgb(120, 220, 120), "yes (printable)");
+                ui.colored_label(crate::theme::ink(120, 220, 120), "yes (printable)");
             } else {
-                ui.colored_label(ERR, "no");
+                ui.colored_label(err_color(), "no");
             }
             ui.end_row();
         });
@@ -831,7 +841,7 @@ impl App {
             ui.text_edit_singleline(&mut f.name);
         });
         if let Some(e) = &err {
-            ui.colored_label(ERR, format!("Error: {e}"));
+            ui.colored_label(err_color(), format!("Error: {e}"));
         }
         ui.separator();
         match &mut f.kind {
@@ -1269,7 +1279,7 @@ fn sketch_pick(ui: &mut egui::Ui, sketch: &mut FeatureId, sketches: &[(FeatureId
 
 fn profile_pick(ui: &mut egui::Ui, sel: &mut Option<Vec<usize>>, info: Vec<(f64, usize)>) {
     if info.is_empty() {
-        ui.colored_label(ERR, "The sketch has no closed profile.");
+        ui.colored_label(err_color(), "The sketch has no closed profile.");
         return;
     }
     let mut auto = sel.is_none();
@@ -1305,7 +1315,7 @@ fn body_checks(ui: &mut egui::Ui, list: &mut Vec<BodyId>, bodies: &[(BodyId, Str
     }
     for id in list.clone() {
         if !bodies.iter().any(|b| b.0 == id) {
-            ui.colored_label(ERR, format!("body {id} no longer exists"));
+            ui.colored_label(err_color(), format!("body {id} no longer exists"));
         }
     }
 }
