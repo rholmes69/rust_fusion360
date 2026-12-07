@@ -19,11 +19,31 @@ pub struct PrintSettings {
     pub bridge_max: f32,
     /// Bed width (X), depth and build height (mm).
     pub bed: [f32; 3],
+    /// Printer preset id (see `printer::PRINTERS`), or "custom" for hand-entered limits.
+    /// Settings saved before presets existed load as "custom" so their values are kept.
+    #[serde(default = "custom_printer")]
+    pub printer: String,
+    /// Material preset id (see `printer::MATERIALS`).
+    pub material: String,
+}
+
+fn custom_printer() -> String {
+    crate::printer::CUSTOM.into()
 }
 
 impl Default for PrintSettings {
     fn default() -> Self {
-        Self { nozzle: 0.4, min_wall: 0.8, overhang_deg: 45.0, bridge_max: 10.0, bed: [220.0, 220.0, 250.0] }
+        let mut s = Self {
+            nozzle: 0.4,
+            min_wall: 0.8,
+            overhang_deg: 45.0,
+            bridge_max: 10.0,
+            bed: [220.0, 220.0, 250.0],
+            printer: crate::printer::DEFAULT_PRINTER.into(),
+            material: crate::printer::DEFAULT_MATERIAL.into(),
+        };
+        crate::printer::apply(&mut s);
+        s
     }
 }
 
@@ -451,6 +471,7 @@ pub fn lay_flat(g: &mut Geo, o: &Orientation) {
 }
 
 /// A visible body ready to print or export: its name, material and posed geometry.
+#[derive(Clone)]
 pub struct PrintBody {
     pub id: crate::model::BodyId,
     pub name: String,
@@ -541,9 +562,131 @@ pub fn off_bed(list: &[PrintBody], s: &PrintSettings) -> Vec<String> {
         .collect()
 }
 
+/// Space between parts on a plate, and kept clear around the bed edge (mm).
+pub const PLATE_GAP: f32 = 5.0;
+pub const PLATE_MARGIN: f32 = 5.0;
+
+/// Turns a body lying on the bed about the vertical axis to the angle with the smallest
+/// footprint (a posed arm link lies square instead of diagonally).
+pub fn square_up(g: &mut Geo) {
+    let pts: Vec<(f32, f32)> = g.points.iter().map(|p| (p.x, p.z)).collect();
+    if pts.is_empty() {
+        return;
+    }
+    let area = |a: f32| {
+        let (s, c) = a.sin_cos();
+        let (mut x0, mut x1, mut z0, mut z1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for &(x, z) in &pts {
+            let (u, v) = (x * c + z * s, -x * s + z * c);
+            x0 = x0.min(u);
+            x1 = x1.max(u);
+            z0 = z0.min(v);
+            z1 = z1.max(v);
+        }
+        (x1 - x0) * (z1 - z0)
+    };
+    // 1 degree steps over a quarter turn; keep 0 unless another angle is clearly better
+    let best = (1..90).map(|d| (d as f32).to_radians()).fold((0.0f32, area(0.0)), |b, a| {
+        let v = area(a);
+        if v < b.1 * 0.999 { (a, v) } else { b }
+    });
+    if best.0 != 0.0 {
+        // the same turn as `area` measured: u = x cos + z sin
+        g.transform(Mat4::from_rotation_y(best.0));
+    }
+}
+
+/// A body's footprint on the bed in plate coordinates (x right, y back from the front-left
+/// corner; FormForge z = -y), and its height.
+pub fn footprint(g: &Geo) -> Option<([f32; 2], [f32; 2], f32)> {
+    g.bounds().map(|(lo, hi)| ([lo.x, -hi.z], [hi.x, -lo.z], hi.y - lo.y))
+}
+
+/// Lays every body flat in its best orientation, makes `copies` of each (by body id, default 1),
+/// and packs them in rows onto as many plates as needed. Returns the plates and the names of
+/// bodies too big for an empty plate (those are left out). Coordinates as in [`arrange`].
+pub fn plates(list: Vec<PrintBody>, copies: &HashMap<crate::model::BodyId, u32>, s: &PrintSettings) -> (Vec<Vec<PrintBody>>, Vec<String>) {
+    let (gap, margin) = (PLATE_GAP, PLATE_MARGIN);
+    let (w_max, d_max) = (s.bed[0] - 2.0 * margin, s.bed[1] - 2.0 * margin);
+    let mut items = vec![];
+    let mut too_big = vec![];
+    for mut b in list {
+        let o = best_orientation(&b.geo, s);
+        lay_flat(&mut b.geo, &o);
+        square_up(&mut b.geo);
+        let Some((lo, hi)) = b.geo.bounds() else { continue };
+        let (w, d) = (hi.x - lo.x, hi.z - lo.z);
+        // long side along X, unless only the other way round fits
+        if (d > w + 1e-3 && d <= w_max) || (w > w_max && d <= w_max && w <= d_max) {
+            b.geo.transform(Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        }
+        let (lo, hi) = b.geo.bounds().unwrap_or((lo, hi));
+        if hi.x - lo.x > w_max + 1e-3 || hi.z - lo.z > d_max + 1e-3 || hi.y - lo.y > s.bed[2] + 1e-3 {
+            too_big.push(b.name.clone());
+            continue;
+        }
+        let n = copies.get(&b.id).copied().unwrap_or(1).clamp(1, 200);
+        for k in 0..n {
+            let mut c = b.clone();
+            if n > 1 {
+                c.name = format!("{} ({})", b.name, k + 1);
+            }
+            items.push(c);
+        }
+    }
+    let size = |b: &PrintBody| b.geo.bounds().map_or((0.0, 0.0), |(lo, hi)| (hi.x - lo.x, hi.z - lo.z));
+    items.sort_by(|a, b| size(b).1.total_cmp(&size(a).1).then(size(b).0.total_cmp(&size(a).0)));
+    let mut plates: Vec<Vec<PrintBody>> = vec![];
+    let (mut cx, mut cy, mut row) = (margin, margin, 0.0f32);
+    for mut b in items {
+        let (w, d) = size(&b);
+        if plates.is_empty() {
+            plates.push(vec![]);
+        }
+        if cx > margin && cx + w > s.bed[0] - margin + 1e-3 {
+            cx = margin;
+            cy += row + gap;
+            row = 0.0;
+        }
+        if cy > margin && cy + d > s.bed[1] - margin + 1e-3 {
+            plates.push(vec![]);
+            cx = margin;
+            cy = margin;
+            row = 0.0;
+        }
+        if let Some((lo, hi)) = b.geo.bounds() {
+            b.geo.transform(Mat4::from_translation(Vec3::new(cx - lo.x, -lo.y, -cy - hi.z)));
+        }
+        cx += w + gap;
+        row = row.max(d);
+        plates.last_mut().expect("a plate").push(b);
+    }
+    (plates, too_big)
+}
+
+/// Problems with a plate as laid out: parts past the edge of the bed and parts that overlap.
+pub fn plate_problems(plate: &[PrintBody], s: &PrintSettings) -> Vec<String> {
+    let mut out: Vec<String> = off_bed(plate, s).into_iter().map(|n| format!("{n} is off the bed")).collect();
+    let feet: Vec<_> = plate.iter().map(|b| footprint(&b.geo)).collect();
+    for i in 0..plate.len() {
+        for j in i + 1..plate.len() {
+            if let (Some((a0, a1, _)), Some((b0, b1, _))) = (feet[i], feet[j]) {
+                let t = 0.01;
+                if a0[0] < b1[0] - t && b0[0] < a1[0] - t && a0[1] < b1[1] - t && b0[1] < a1[1] - t {
+                    out.push(format!("{} overlaps {}", plate[i].name, plate[j].name));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Text report for `formforge --print-check`.
 pub fn report_text(doc: &crate::model::Document, m: &crate::model::Model, s: &PrintSettings) -> String {
-    let mut out = String::new();
+    let mut out = format!("Printer: {}, {}\n", crate::printer::printer_name(&s.printer), crate::printer::material_name(&s.material));
+    for (l, msg) in crate::printer::notes(s) {
+        out.push_str(&format!("  {}: {msg}\n", if l == Level::Error { "error" } else if l == Level::Warn { "warning" } else { "ok" }));
+    }
     for b in bodies(doc, m, None) {
         let c = check(&b.geo, s);
         out.push_str(&format!("{} ({:.1} x {:.1} x {:.1} mm)\n", b.name, c.size.x, c.size.z, c.size.y));
@@ -585,6 +728,47 @@ mod tests {
             g.add_poly(vec![i, j, j + n, i + n]);
         }
         g
+    }
+
+    fn body(id: u64, g: Geo) -> PrintBody {
+        PrintBody { id, name: format!("b{id}"), material: "PLA".into(), geo: g }
+    }
+
+    #[test]
+    fn plates_fill_the_centauri_bed_and_spill_onto_more_plates() {
+        let s = PrintSettings::default();
+        assert_eq!(s.bed, [256.0; 3]);
+        // 78 mm squares: 3 per row with 5 mm gaps and margins (5 + 3 x 78 + 2 x 5 = 249 <= 251), 3 rows per plate
+        let mut copies = HashMap::new();
+        copies.insert(1, 10);
+        let (p, big) = plates(vec![body(1, cube(78.0, 10.0, 78.0)), body(2, cube(300.0, 10.0, 10.0))], &copies, &s);
+        assert_eq!(big, vec!["b2".to_string()]);
+        assert_eq!(p.len(), 2, "9 on the first plate, 1 on the second");
+        assert_eq!(p[0].len(), 9);
+        assert_eq!(p[1][0].name, "b1 (10)");
+        for plate in &p {
+            assert!(plate_problems(plate, &s).is_empty(), "{:?}", plate_problems(plate, &s));
+            for b in plate {
+                let (lo, _, _) = footprint(&b.geo).unwrap();
+                assert!(lo[0] >= PLATE_MARGIN - 1e-3 && lo[1] >= PLATE_MARGIN - 1e-3);
+                assert!(b.geo.bounds().unwrap().0.y.abs() < 1e-3, "on the bed");
+            }
+        }
+        // a bar lying at 30 degrees is squared up to its own 100 x 10 footprint
+        let mut bar = cube(100.0, 5.0, 10.0);
+        bar.transform(Mat4::from_rotation_y(0.5236));
+        let (p, _) = plates(vec![body(6, bar)], &HashMap::new(), &s);
+        let (a, b, _) = footprint(&p[0][0].geo).unwrap();
+        assert!((b[0] - a[0] - 100.0).abs() < 0.5 && (b[1] - a[1] - 10.0).abs() < 0.5, "{a:?} {b:?}");
+        // a long part turns to fit the bed's diagonal-free width
+        let (p, big) = plates(vec![body(3, cube(240.0, 5.0, 20.0))], &HashMap::new(), &s);
+        assert!(big.is_empty() && p.len() == 1);
+        // moving one part onto another is reported
+        let mut two = plates(vec![body(4, cube(20.0, 5.0, 20.0)), body(5, cube(20.0, 5.0, 20.0))], &HashMap::new(), &s).0.remove(0);
+        let (a, _, _) = footprint(&two[0].geo).unwrap();
+        let (b, _, _) = footprint(&two[1].geo).unwrap();
+        two[1].geo.transform(Mat4::from_translation(Vec3::new(a[0] - b[0] + 5.0, 0.0, 0.0)));
+        assert!(plate_problems(&two, &s).iter().any(|m| m.contains("overlaps")));
     }
 
     #[test]

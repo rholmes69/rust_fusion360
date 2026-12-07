@@ -3,10 +3,11 @@
 use crate::model::*;
 use crate::sketch::{Constraint, PlaneKind, Sketch};
 
-pub const SAMPLES: [(&str, &str); 3] = [
+pub const SAMPLES: [(&str, &str); 4] = [
     ("robot_arm", "Robot arm (2 links, turntable, joints)"),
     ("servo_bracket", "Servo L-bracket (sketch + dimensions)"),
     ("gear_pair", "Gear pair (20 and 40 teeth)"),
+    ("fit_coupon", "Fit calibration coupon (print it, then enter the results in Print Check)"),
 ];
 
 pub fn sample(name: &str) -> Option<Document> {
@@ -14,6 +15,7 @@ pub fn sample(name: &str) -> Option<Document> {
         "robot_arm" => robot_arm(),
         "servo_bracket" => servo_bracket(),
         "gear_pair" => gear_pair(),
+        "fit_coupon" => fit_coupon(),
         _ => return None,
     })
 }
@@ -151,6 +153,38 @@ pub fn gear_pair() -> Document {
     d
 }
 
+/// A test print for the fit calibration (see `printer::fit_from_coupon`). A plate with two rows
+/// of six holes, numbered 1–6 from the cut corner: the back row for an M3 screw (3.0 to 3.5 mm),
+/// the front row for the 5 mm peg (gaps -0.1 to +0.4 mm). The peg prints standing on its own base.
+pub fn fit_coupon() -> Document {
+    use crate::printer::{PEG_D, PEG_GAPS, SCREW_HOLES};
+    let mut d = Document::default();
+    // one sketch on the bed plane (u = +X, v = -Z): the outline with its cut corner, and the holes
+    let mut sk = Sketch::new(PlaneKind::XZ);
+    let outline = [[-36.0, 17.0], [40.0, 17.0], [40.0, -17.0], [-40.0, -17.0], [-40.0, 13.0], [-36.0, 13.0]].map(|p| sk.add_point(p));
+    for i in 0..outline.len() {
+        sk.add_line(outline[i], outline[(i + 1) % outline.len()]);
+    }
+    let x = |k: usize| -30.0 + 12.0 * k as f64;
+    for (k, dia) in SCREW_HOLES.iter().enumerate() {
+        let c = sk.add_point([x(k), 8.0]);
+        sk.add_circle(c, dia / 2.0);
+    }
+    for (k, gap) in PEG_GAPS.iter().enumerate() {
+        let c = sk.add_point([x(k), -8.0]);
+        sk.add_circle(c, (PEG_D + gap) / 2.0);
+    }
+    let s = d.add(FeatureKind::Sketch(sk));
+    let plate = d.add(FeatureKind::Extrude { sketch: s, profiles: None, distance: "4".into(), direction: ExtrudeDir::default(), op: BodyOp::NewBody, target: None, edges: Default::default() });
+    let pb = body_id(plate, 0);
+    let base = d.add(FeatureKind::Box { size: p3("16", "3", "16"), position: p3("0", "0", "34"), op: BodyOp::NewBody, target: None, edges: Default::default() });
+    let peg = body_id(base, 0);
+    d.add(FeatureKind::Cylinder { radius: format!("{}", PEG_D / 2.0), height: "10".into(), axis: Axis::Y, position: p3("0", "3", "34"), op: BodyOp::Join, target: Some(peg) });
+    name_body(&mut d, pb, "Fit coupon");
+    name_body(&mut d, peg, "Fit peg (5 mm)");
+    d
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +206,17 @@ mod tests {
             // survives a save / load
             assert_eq!(Document::from_json(&d.to_json()).unwrap(), d);
         }
+    }
+
+    #[test]
+    fn fit_coupon_has_twelve_holes_and_a_peg() {
+        let m = replay(&fit_coupon());
+        assert_eq!(m.bodies.len(), 2);
+        let plate = &m.bodies[0].geo;
+        // 80 x 4 x 34 plate minus a 4 x 4 x 4 corner, minus twelve holes
+        let holes: f64 = crate::printer::SCREW_HOLES.iter().chain(crate::printer::PEG_GAPS.iter().map(|g| g + crate::printer::PEG_D).collect::<Vec<_>>().iter()).map(|d| std::f64::consts::PI * d * d / 4.0 * 4.0).sum();
+        let want = 80.0 * 4.0 * 34.0 - 4.0 * 4.0 * 4.0 - holes;
+        assert!((plate.volume() as f64 - want).abs() / want < 0.02, "{} vs {want}", plate.volume());
     }
 
     #[test]

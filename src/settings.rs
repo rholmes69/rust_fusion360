@@ -31,6 +31,8 @@ pub struct Settings {
     pub mcp_port: u16,
     /// Colour theme id (see `theme::THEMES`).
     pub theme: String,
+    /// Measured hole and peg fits, by "printer/material" (see `printer::fit_key`).
+    pub fits: std::collections::BTreeMap<String, crate::printer::Fit>,
 }
 
 impl Default for Settings {
@@ -49,6 +51,7 @@ impl Default for Settings {
             mcp_enabled: false,
             mcp_port: 8765,
             theme: crate::theme::DEFAULT.into(),
+            fits: Default::default(),
         }
     }
 }
