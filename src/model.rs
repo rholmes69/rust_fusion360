@@ -1054,7 +1054,9 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
         FeatureKind::ScrewHole { size, fit, depth, plane, position, target } => {
             let d = ev(m, depth, "depth")?;
             let o = ev3(m, position, "position")?.as_dvec3().to_array();
-            let g = crate::hardware::hole_tool(size, *fit, d, *plane, o)?;
+            // a design parameter called hole_offset (set from the fit calibration) widens every screw hole
+            let extra = m.vars.get(crate::printer::HOLE_OFFSET_PARAM).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
+            let g = crate::hardware::hole_tool(size, *fit, d, *plane, o, extra)?;
             combine_new(m, f, g, BodyOp::Cut, *target)?;
         }
         FeatureKind::Shell { target, thickness, open_top, open_bottom } => {

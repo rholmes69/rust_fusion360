@@ -377,6 +377,9 @@ impl App {
                     self.print.open = !self.print.open;
                     self.print.highlight |= self.print.open;
                 }
+                if ui.selectable_label(self.plate.open, "Plate").on_hover_text("Lay the parts out on the printer's build plate; copies, more plates, 3MF per plate").clicked() {
+                    self.plate.open = !self.plate.open;
+                }
                 if ui.selectable_label(self.views.open, "Pictures to Parts").on_hover_text("Turn 1-9 views of a robot or part into an editable parts list, then build it").clicked() {
                     self.views.open = !self.views.open;
                 }

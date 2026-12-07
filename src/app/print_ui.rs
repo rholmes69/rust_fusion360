@@ -21,6 +21,8 @@ pub struct PrintState {
     /// Turn and set out bodies on the bed when exporting.
     pub lay_out: bool,
     reports: Option<(u64, Vec<(BodyId, String, BodyCheck)>)>,
+    /// Fit coupon results being entered: screw hole, press-fit hole, sliding-fit hole (1–6).
+    calib: [usize; 3],
 }
 
 impl App {
@@ -83,9 +85,45 @@ impl App {
         let mut export = None;
         let mut save_settings = false;
         let mut select = None;
+        let mut preset_changed = false;
+        let mut coupon = false;
+        let mut save_fit = None;
+        let mut use_fit = None;
+        let mut plate = false;
+        if self.print.calib == [0; 3] {
+            self.print.calib = [1, 2, 4];
+        }
+        let design_offset = self.doc.params.iter().find(|p| p.name == crate::printer::HOLE_OFFSET_PARAM).map(|p| p.expr.clone());
         egui::Window::new("Print Check").open(&mut open).default_width(420.0).default_pos([ctx.screen_rect().right() - 760.0, 140.0]).show(ctx, |ui| {
             let s = &mut self.copilot.settings.print;
-            egui::CollapsingHeader::new("Printer").default_open(false).show(ui, |ui| {
+            egui::Grid::new("presets").num_columns(2).show(ui, |ui| {
+                ui.label("Printer");
+                egui::ComboBox::from_id_salt("printer").width(230.0).selected_text(crate::printer::printer_name(&s.printer)).show_ui(ui, |ui| {
+                    for p in &crate::printer::PRINTERS {
+                        preset_changed |= ui.selectable_value(&mut s.printer, p.id.to_string(), p.name).changed();
+                    }
+                });
+                ui.end_row();
+                ui.label("Material");
+                egui::ComboBox::from_id_salt("material").width(230.0).selected_text(crate::printer::material_name(&s.material)).show_ui(ui, |ui| {
+                    for m in &crate::printer::MATERIALS {
+                        preset_changed |= ui.selectable_value(&mut s.material, m.id.to_string(), m.name).changed();
+                    }
+                });
+                ui.end_row();
+            });
+            if preset_changed {
+                crate::printer::apply(s);
+            }
+            for (l, m) in crate::printer::notes(s) {
+                let color = match l {
+                    Level::Ok => crate::theme::ink(120, 220, 120),
+                    Level::Warn => crate::theme::ink(240, 190, 80),
+                    Level::Error => crate::theme::ink(240, 90, 90),
+                };
+                ui.colored_label(color, m);
+            }
+            egui::CollapsingHeader::new("Limits").default_open(false).show(ui, |ui| {
                 egui::Grid::new("printer").num_columns(2).show(ui, |ui| {
                     ui.label("Nozzle (mm)");
                     ui.add(egui::DragValue::new(&mut s.nozzle).range(0.1..=2.0).speed(0.05));
@@ -108,6 +146,46 @@ impl App {
                     ui.end_row();
                 });
                 save_settings = ui.button("Remember these settings").clicked();
+            });
+            let key = crate::printer::fit_key(s);
+            let stored = self.copilot.settings.fits.get(&key).copied();
+            egui::CollapsingHeader::new("Fit calibration").default_open(true).show(ui, |ui| {
+                ui.label("Print the fit coupon in this material, then try an M3 screw and the 5 mm peg in its holes. Holes are numbered 1 to 6 from the cut corner.");
+                if ui.button("Open the fit coupon").on_hover_text("File > Samples > Fit calibration coupon").clicked() {
+                    coupon = true;
+                }
+                let screw: Vec<String> = crate::printer::SCREW_HOLES.iter().enumerate().map(|(k, d)| format!("{} ({d:.1} mm)", k + 1)).collect();
+                let peg: Vec<String> = crate::printer::PEG_GAPS.iter().enumerate().map(|(k, g)| format!("{} (gap {g:+.1} mm)", k + 1)).collect();
+                egui::Grid::new("calib").num_columns(2).show(ui, |ui| {
+                    for (i, (label, names)) in [("Smallest back-row hole the screw goes through", &screw), ("Front-row hole the peg presses into", &peg), ("First front-row hole the peg slides in freely", &peg)].into_iter().enumerate() {
+                        ui.label(label);
+                        let cur = &mut self.print.calib[i];
+                        egui::ComboBox::from_id_salt(("calib", i)).width(130.0).selected_text(names[(*cur).clamp(1, 6) - 1].clone()).show_ui(ui, |ui| {
+                            for (k, n) in names.iter().enumerate() {
+                                ui.selectable_value(cur, k + 1, n);
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+                if ui.button("Save results").on_hover_text("Remember these fits for this printer and material").clicked() {
+                    let [a, b, c] = self.print.calib;
+                    save_fit = Some(crate::printer::fit_from_coupon(a, b, c));
+                }
+                match stored {
+                    Some(f) => {
+                        ui.label(format!("{}: screw holes {:+.2} mm, press fit {:+.2} mm, sliding fit {:+.2} mm.", crate::printer::material_name(&s.material), f.hole_offset, f.press, f.slide));
+                        ui.horizontal(|ui| {
+                            if ui.button("Use in this design").on_hover_text("Sets the design parameter hole_offset, which widens every screw hole").clicked() {
+                                use_fit = Some(f);
+                            }
+                            ui.label(RichText::new(format!("this design: {}", design_offset.as_deref().map_or("no hole offset".to_string(), |v| format!("hole_offset = {v} mm")))).weak());
+                        });
+                    }
+                    None => {
+                        ui.label(RichText::new("Not calibrated yet for this printer and material.").weak());
+                    }
+                }
             });
             ui.horizontal(|ui| {
                 ui.checkbox(&mut self.print.highlight, "Show in viewport");
@@ -155,6 +233,9 @@ impl App {
             ui.separator();
             ui.checkbox(&mut self.print.lay_out, "Lay out for printing").on_hover_text("Turn each body to its best orientation and set them out in rows on the bed");
             ui.horizontal(|ui| {
+                if ui.button("Plate layout...").on_hover_text("Lay the parts out on the build plate, with copies and more plates when needed").clicked() {
+                    plate = true;
+                }
                 if ui.button("Export 3MF...").on_hover_text("One object per body, with colours and materials").clicked() {
                     export = Some(true);
                 }
@@ -168,6 +249,45 @@ impl App {
         }
         if let Some(b) = select {
             self.sel = super::Sel::Body(b);
+        }
+        if plate {
+            self.plate.open = true;
+        }
+        if coupon {
+            self.request(super::Pending::Sample("fit_coupon"));
+        }
+        if preset_changed {
+            let s = &self.copilot.settings.print;
+            let what = format!("{}, {}", crate::printer::printer_name(&s.printer), crate::printer::material_name(&s.material));
+            self.status = match self.copilot.settings.save() {
+                Ok(()) => format!("Printing on {what}."),
+                Err(e) => format!("Printing on {what}, but the settings were not saved: {e}"),
+            };
+        }
+        match save_fit {
+            Some(Ok(f)) => {
+                let key = crate::printer::fit_key(&self.copilot.settings.print);
+                self.copilot.settings.fits.insert(key, f);
+                self.status = match self.copilot.settings.save() {
+                    Ok(()) => format!("Fit saved: screw holes {:+.2} mm, press fit {:+.2} mm, sliding fit {:+.2} mm.", f.hole_offset, f.press, f.slide),
+                    Err(e) => format!("Could not save the fit: {e}"),
+                };
+            }
+            Some(Err(e)) => self.status = e,
+            None => {}
+        }
+        if let Some(f) = use_fit {
+            let v = format!("{:.2}", f.hole_offset);
+            let what = crate::printer::fit_key(&self.copilot.settings.print);
+            let comment = format!("screw holes widened by the fit calibration ({what})");
+            match self.doc.params.iter_mut().find(|p| p.name == crate::printer::HOLE_OFFSET_PARAM) {
+                Some(p) => {
+                    p.expr = v.clone();
+                    p.comment = comment;
+                }
+                None => self.doc.params.push(crate::model::Param { name: crate::printer::HOLE_OFFSET_PARAM.into(), expr: v.clone(), comment }),
+            }
+            self.status = format!("Screw holes in this design are now {v} mm wider (parameter hole_offset).");
         }
         if save_settings {
             self.status = match self.copilot.settings.save() {

@@ -7,6 +7,7 @@ mod sketch_ui;
 mod store_ui;
 mod views_ui;
 mod print_ui;
+mod plate_ui;
 mod motion_ui;
 mod arm_ui;
 mod bom_ui;
@@ -83,6 +84,7 @@ pub struct App {
     pub hw: hardware_ui::HardwareState,
     pub views: views_ui::ViewsState,
     pub print: print_ui::PrintState,
+    pub plate: plate_ui::PlateState,
     pub motion: motion_ui::MotionState,
     pub arm: arm_ui::ArmState,
     pub bom: bom_ui::BomState,
@@ -127,6 +129,7 @@ impl App {
             hw: Default::default(),
             views: Default::default(),
             print: Default::default(),
+            plate: Default::default(),
             motion: Default::default(),
             arm: Default::default(),
             bom: Default::default(),
@@ -723,6 +726,7 @@ impl eframe::App for App {
         self.hardware_window(ctx);
         self.views_window(ctx);
         self.print_window(ctx);
+        self.plate_window(ctx);
         self.motion_window(ctx);
         self.arm_window(ctx);
         self.bom_window(ctx);

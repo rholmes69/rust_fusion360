@@ -25,6 +25,7 @@ mod shell;
 mod sketch;
 mod solid;
 mod store;
+mod printer;
 mod theme;
 mod three_mf;
 
@@ -36,6 +37,8 @@ fn main() -> eframe::Result<()> {
     //           | --export-stl <out.stl> <design.formforge>
     //           | --export-3mf <out.3mf> <design.formforge> [--lay-out]
     //           | --print-check <design.formforge>
+    //           | --export-plates <folder> <design.formforge> [--copies N]
+    //           | [--plate] [--copies N]   (open the Plate window)
     //           | --collisions <design.formforge>
     //           | --bom <design.formforge>   | --drawing <out.svg> <design.formforge>
     //           | --mcp [design.formforge] [--mcp-write]   (MCP server on stdio, no window)
@@ -81,7 +84,7 @@ fn main() -> eframe::Result<()> {
         mcp::serve_stdio(&mut host);
         std::process::exit(0);
     }
-    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--print-check" || a == "--collisions" || a == "--bom" || a == "--drawing") {
+    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--export-plates" || a == "--print-check" || a == "--collisions" || a == "--bom" || a == "--drawing") {
         match print_cli(&argv, i) {
             Ok(msg) => {
                 println!("{}", msg.trim_end());
@@ -103,6 +106,8 @@ fn main() -> eframe::Result<()> {
     let mut open_motion = false;
     let mut open_arm = false;
     let mut open_bom = false;
+    let mut open_plate = false;
+    let mut copies = 0u32;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
         if in_pictures && !a.starts_with("--") {
@@ -116,6 +121,8 @@ fn main() -> eframe::Result<()> {
             "--motion" => open_motion = true,
             "--arm" => open_arm = true,
             "--parts" => open_bom = true,
+            "--plate" => open_plate = true,
+            "--copies" => copies = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
             "--copilot-model" => copilot_model = args.next(),
@@ -138,6 +145,8 @@ fn main() -> eframe::Result<()> {
             a.motion.open = open_motion;
             a.arm.open = open_arm;
             a.bom.open = open_bom;
+            a.plate.open = open_plate;
+            a.plate.default_copies = copies;
             if open_print {
                 a.print.open = true;
                 a.print.highlight = true;
@@ -217,6 +226,9 @@ fn print_cli(argv: &[String], i: usize) -> Result<String, String> {
         let m = model::replay(&doc);
         return Ok(print::report_text(&doc, &m, &s));
     }
+    if argv[i] == "--export-plates" {
+        return export_plates_cli(argv, i, &s);
+    }
     let out = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give a .3mf path after --export-3mf")?;
     let doc = cli_doc(argv, &[i, i + 1])?;
     let m = model::replay(&doc);
@@ -236,6 +248,46 @@ fn print_cli(argv: &[String], i: usize) -> Result<String, String> {
     let warn = if off.is_empty() { String::new() } else { format!("
 warning: off the {:.0} x {:.0} mm bed: {}", s.bed[0], s.bed[1], off.join(", ")) };
     Ok(format!("wrote {out}: {n} objects{}{warn}", if lay_out { ", laid out for printing" } else { "" }))
+}
+
+/// `--export-plates <folder> <design> [--copies N]`: lays the visible bodies flat, packs them
+/// (N copies of each) onto the printer's plates and writes `plate 1.3mf`, `plate 2.3mf`, ...
+fn export_plates_cli(argv: &[String], i: usize, s: &print::PrintSettings) -> Result<String, String> {
+    let dir = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give a folder after --export-plates")?;
+    let mut skip = vec![i, i + 1];
+    let mut n = 1u32;
+    if let Some(k) = argv.iter().position(|a| a == "--copies") {
+        n = argv.get(k + 1).and_then(|v| v.parse().ok()).ok_or("give a number after --copies")?;
+        skip.extend([k, k + 1]);
+    }
+    let doc = cli_doc(argv, &skip)?;
+    let m = model::replay(&doc);
+    if let Some((id, e)) = m.errors.iter().next() {
+        let name = doc.feature(*id).map(|f| f.name.clone()).unwrap_or_default();
+        return Err(format!("{name}: {e}"));
+    }
+    let list = print::bodies(&doc, &m, None);
+    let copies = list.iter().map(|b| (b.id, n)).collect();
+    let (plates, too_big) = print::plates(list, &copies, s);
+    if plates.is_empty() {
+        return Err(if too_big.is_empty() { "there are no visible bodies".into() } else { format!("too big for the bed: {}", too_big.join(", ")) });
+    }
+    let dir = std::path::Path::new(dir);
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let mut out = format!("{}, {}: {} plate(s)", printer::printer_name(&s.printer), printer::material_name(&s.material), plates.len());
+    for (k, p) in plates.iter().enumerate() {
+        let file = dir.join(format!("plate {}.3mf", k + 1));
+        let objects: Vec<three_mf::Object> = p.iter().map(|b| three_mf::Object { name: b.name.clone(), geo: b.geo.clone(), material: b.material.clone() }).collect();
+        io::write_atomic(&file, &three_mf::export_3mf(&objects)).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+        out += &format!("\nwrote {}: {} objects", file.display(), p.len());
+        for problem in print::plate_problems(p, s) {
+            out += &format!("\nwarning: {problem}");
+        }
+    }
+    if !too_big.is_empty() {
+        out += &format!("\nleft off (too big for the {:.0} x {:.0} x {:.0} mm build volume): {}", s.bed[0], s.bed[1], s.bed[2], too_big.join(", "));
+    }
+    Ok(out)
 }
 
 /// `formforge design.formforge --export-stl out.stl` (or `--sample <name>` instead of a file):

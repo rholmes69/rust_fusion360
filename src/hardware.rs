@@ -272,8 +272,9 @@ pub fn build(part: &str, size: &str, length: f64, plane: PlaneKind, origin: [f64
     }
 }
 
-/// The solid a screw hole removes, cutting down from the position by `depth`.
-pub fn hole_tool(size: &str, fit: HoleFit, depth: f64, plane: PlaneKind, origin: [f64; 3]) -> Result<Geo, String> {
+/// The solid a screw hole removes, cutting down from the position by `depth`. `extra` widens
+/// the hole and counterbore diameters (the printer's measured hole offset, see `printer::Fit`).
+pub fn hole_tool(size: &str, fit: HoleFit, depth: f64, plane: PlaneKind, origin: [f64; 3], extra: f64) -> Result<Geo, String> {
     let m = metric(size).ok_or_else(|| format!("unknown screw size '{size}' (use {})", METRIC.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")))?;
     if depth <= 0.0 {
         return Err("the hole depth must be more than 0".into());
@@ -284,7 +285,7 @@ pub fn hole_tool(size: &str, fit: HoleFit, depth: f64, plane: PlaneKind, origin:
         HoleFit::Clearance | HoleFit::Counterbore => m.clearance,
         HoleFit::Tapped => m.tap,
         HoleFit::HeatSet => m.insert_d,
-    };
+    } + extra;
     let depth = if fit == HoleFit::HeatSet { depth.max(m.insert_l + 0.5) } else { depth };
     let hole = solid::prism(&disc(d / 2.0), &at, -depth, over);
     if fit != HoleFit::Counterbore {
@@ -294,7 +295,7 @@ pub fn hole_tool(size: &str, fit: HoleFit, depth: f64, plane: PlaneKind, origin:
     if cb_depth >= depth {
         return Err(format!("the hole must be deeper than the {} mm counterbore", crate::expr::fmt(cb_depth)));
     }
-    let cb = solid::prism(&disc(m.head_d / 2.0 + 0.3), &at, -cb_depth, over);
+    let cb = solid::prism(&disc(m.head_d / 2.0 + 0.3 + extra / 2.0), &at, -cb_depth, over);
     union(hole, cb)
 }
 
@@ -348,15 +349,15 @@ mod tests {
 
     #[test]
     fn hole_tools_have_the_right_size() {
-        let cb = hole_tool("M3", HoleFit::Counterbore, 10.0, PlaneKind::XZ, [0.0; 3]).unwrap();
+        let cb = hole_tool("M3", HoleFit::Counterbore, 10.0, PlaneKind::XZ, [0.0; 3], 0.0).unwrap();
         assert!(cb.is_closed_manifold());
         let (lo, hi) = cb.bounds().unwrap();
         assert!((hi.x - lo.x - 6.1).abs() < 0.05, "counterbore width {}", hi.x - lo.x);
         assert!((lo.y + 10.0).abs() < 1e-4);
-        let heat = hole_tool("M3", HoleFit::HeatSet, 2.0, PlaneKind::XZ, [0.0; 3]).unwrap();
+        let heat = hole_tool("M3", HoleFit::HeatSet, 2.0, PlaneKind::XZ, [0.0; 3], 0.0).unwrap();
         let (lo, hi) = heat.bounds().unwrap();
         assert!((hi.x - lo.x - 4.0).abs() < 0.05 && lo.y <= -6.2 + 1e-4, "insert hole {lo} {hi}");
-        assert!(hole_tool("M3", HoleFit::Counterbore, 2.0, PlaneKind::XZ, [0.0; 3]).is_err());
+        assert!(hole_tool("M3", HoleFit::Counterbore, 2.0, PlaneKind::XZ, [0.0; 3], 0.0).is_err());
         assert_eq!(HoleFit::parse("heat-set insert"), Some(HoleFit::HeatSet));
         assert_eq!(HoleFit::parse("tapped"), Some(HoleFit::Tapped));
     }
