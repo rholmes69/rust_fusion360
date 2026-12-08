@@ -104,6 +104,15 @@ pub fn bom(doc: &Document, m: &Model) -> Vec<BomRow> {
             }
         }
     }
+    // bought parts that are not bodies: dowel pins, heat-set inserts, nuts in pockets
+    for (_, h) in &m.purchased {
+        if let Some(&k) = hw.get(&h.desc) {
+            rows[k].qty += 1;
+            continue;
+        }
+        hw.insert(h.desc.clone(), rows.len());
+        rows.push(BomRow { item: 0, name: h.desc.clone(), kind: "Hardware", material: h.material.into(), qty: 1, mass: h.mass, volume: 0.0, size: Vec3::ZERO, print_min: 0.0, filament_m: 0.0, bodies: vec![] });
+    }
     // printed parts first, then machined, then hardware; numbered in that order
     rows.sort_by_key(|r| match r.kind {
         "Printed" => 0,
@@ -384,7 +393,8 @@ pub fn drawing_svg(doc: &Document, m: &Model, title: &str, date: &str) -> String
     let iso_rot = vs[3].1;
     for r in &rows {
         // balloon on the first body of each line, at its centre in the iso view
-        let Some((_, g)) = posed.iter().find(|(id, _)| *id == r.bodies[0]) else { continue };
+        let Some(first) = r.bodies.first() else { continue };
+        let Some((_, g)) = posed.iter().find(|(id, _)| id == first) else { continue };
         let Some((lo, hi)) = g.bounds() else { continue };
         let c = iso_rot.transform_point3((lo + hi) / 2.0).truncate();
         let p = ipos(c);

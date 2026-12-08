@@ -3,11 +3,12 @@
 use crate::model::*;
 use crate::sketch::{Constraint, PlaneKind, Sketch};
 
-pub const SAMPLES: [(&str, &str); 4] = [
+pub const SAMPLES: [(&str, &str); 5] = [
     ("robot_arm", "Robot arm (2 links, turntable, joints)"),
     ("servo_bracket", "Servo L-bracket (sketch + dimensions)"),
     ("gear_pair", "Gear pair (20 and 40 teeth)"),
     ("fit_coupon", "Fit calibration coupon (print it, then enter the results in Print Check)"),
+    ("print_ready", "Print-ready features: a 400 mm arm split to fit the bed, inserts, nut pocket, snap-fit, hinge"),
 ];
 
 pub fn sample(name: &str) -> Option<Document> {
@@ -16,6 +17,7 @@ pub fn sample(name: &str) -> Option<Document> {
         "servo_bracket" => servo_bracket(),
         "gear_pair" => gear_pair(),
         "fit_coupon" => fit_coupon(),
+        "print_ready" => print_ready(),
         _ => return None,
     })
 }
@@ -182,6 +184,35 @@ pub fn fit_coupon() -> Document {
     d.add(FeatureKind::Cylinder { radius: format!("{}", PEG_D / 2.0), height: "10".into(), axis: Axis::Y, position: p3("0", "3", "34"), op: BodyOp::Join, target: Some(peg) });
     name_body(&mut d, pb, "Fit coupon");
     name_body(&mut d, peg, "Fit peg (5 mm)");
+    d
+}
+
+/// The print-ready features on one part: a 400 mm arm (too long for a 256 mm bed) with a
+/// heat-set insert boss, a captive nut pocket, a teardrop hole and a snap-fit arm, split into
+/// three pieces (dowel pins, then a dovetail), and a print-in-place hinge beside it.
+pub fn print_ready() -> Document {
+    use crate::printable::PrintPart;
+    use crate::split::Joint;
+    let mut d = Document::default();
+    param(&mut d, crate::printer::HOLE_OFFSET_PARAM, "0", "added to screw and insert holes (Print Check > Fit calibration)");
+    param(&mut d, crate::printer::PRESS_PARAM, "0.1", "press-fit gap (Print Check > Fit calibration)");
+    param(&mut d, crate::printer::SLIDE_PARAM, "0.3", "sliding-fit gap for hinges and dovetails (Print Check > Fit calibration)");
+    let bar = d.add(FeatureKind::Box { size: p3("400", "20", "30"), position: p3("0", "0", "0"), op: BodyOp::NewBody, target: None, edges: Default::default() });
+    let arm = body_id(bar, 0);
+    name_body(&mut d, arm, "Arm");
+    let add = |d: &mut Document, name: &str, part: PrintPart, size: &str, length: &str, width: &str, undercut: &str, plane: PlaneKind, pos: [&str; 3], target: Option<BodyId>| {
+        let id = d.add(FeatureKind::PrintFeature { part, size: size.into(), length: length.into(), width: width.into(), undercut: undercut.into(), plane, position: pos.map(String::from), flip: false, target });
+        if let Some(f) = d.feature_mut(id) {
+            f.name = name.into();
+        }
+    };
+    add(&mut d, "Insert boss", PrintPart::InsertBoss, "M3", "6", "0", "0", PlaneKind::XZ, ["140", "20", "0"], Some(arm));
+    add(&mut d, "Nut pocket", PrintPart::NutPocket, "M3", "20", "0", "0", PlaneKind::XZ, ["-140", "20", "0"], Some(arm));
+    add(&mut d, "Teardrop hole", PrintPart::TeardropHole, "M4", "30", "0", "0", PlaneKind::XY, ["-20", "10", "15"], Some(arm));
+    add(&mut d, "Snap-fit", PrintPart::SnapFit, "1.6", "15", "6", "1.4", PlaneKind::XY, ["200", "0.8", "-3"], Some(arm));
+    let c1 = d.add(FeatureKind::Split { body: arm, axis: Axis::X, at: "-70".into(), joint: Joint::Dowels, size: "4".into() });
+    d.add(FeatureKind::Split { body: body_id(c1, 1), axis: Axis::X, at: "70".into(), joint: Joint::Dovetail, size: String::new() });
+    add(&mut d, "Hinge", PrintPart::Hinge, "8", "30", "15", "0", PlaneKind::XZ, ["0", "0", "70"], None);
     d
 }
 

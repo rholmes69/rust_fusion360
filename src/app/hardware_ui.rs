@@ -4,7 +4,9 @@ use super::App;
 use crate::hardware::{self, HoleFit};
 use crate::model::{self, BodyId, BodyOp, FeatureKind};
 use crate::sketch::PlaneKind;
+use crate::printable::PrintPart;
 use eframe::egui::{self, RichText};
+use glam::Vec3;
 
 pub struct HardwareState {
     pub open: bool,
@@ -38,6 +40,86 @@ impl App {
         let depth = self.model.body(b).and_then(|x| x.geo.bounds()).map(|(lo, hi)| (hi.y - lo.y) as f64).unwrap_or(10.0);
         let kind = FeatureKind::ScrewHole { size: "M3".into(), fit: HoleFit::Clearance, depth: model::s((depth * 100.0).round() / 100.0), plane: PlaneKind::XZ, position: model::s3(top), target: Some(b) };
         self.add_feature(kind, "Screw hole added on top of the body. Pick the size and fit on the right, and move it with Position.");
+    }
+
+    /// Adds a print-ready feature on the selected body (a hinge goes next to it).
+    pub(super) fn add_print_part(&mut self, part: PrintPart) {
+        let b = self.selected_body().or_else(|| if part == PrintPart::Hinge { None } else { self.body_or_last() });
+        let bounds = b.and_then(|b| self.model.body(b)).and_then(|x| x.geo.bounds());
+        if bounds.is_none() && part != PrintPart::Hinge {
+            self.status = format!("Select the body for the {} first.", part.label().to_lowercase());
+            return;
+        }
+        let [size, length, width, undercut] = part.defaults().map(String::from);
+        let (mut length, mut undercut) = (length, undercut);
+        let r = |v: f32| ((v as f64) * 100.0).round() / 100.0;
+        let (lo, hi) = bounds.unwrap_or((Vec3::ZERO, Vec3::ZERO));
+        let c = (lo + hi) / 2.0;
+        let position = match part {
+            PrintPart::InsertBoss => [r(c.x), r(hi.y), r(c.z)],
+            PrintPart::NutPocket => {
+                length = model::s(r(hi.y - lo.y));
+                [r(c.x), r(hi.y), r(c.z)]
+            }
+            PrintPart::TeardropHole => {
+                length = model::s(r(hi.z - lo.z));
+                [r(c.x), r(c.y), r(hi.z)]
+            }
+            PrintPart::SnapFit => {
+                // lying on the bed at the body's +X side, hook up; the hook the material takes
+                let m = crate::printer::material(&self.copilot.settings.print.material).unwrap_or(&crate::printer::MATERIALS[0]);
+                let (l, t, w) = (15.0, 1.6, 6.0);
+                undercut = model::s((crate::printable::snap_undercut(l, t, m.snap_strain) * 10.0).floor() / 10.0);
+                [r(hi.x), r(lo.y) + t / 2.0, r(c.z) - w / 2.0]
+            }
+            PrintPart::Hinge => match bounds {
+                Some(_) => [r(hi.x) + 30.0, r(lo.y), r(c.z)],
+                None => [0.0; 3],
+            },
+        };
+        let target = if part.makes_bodies() { None } else { b };
+        let kind = FeatureKind::PrintFeature { part, size, length, width, undercut, plane: part.default_plane(), position: model::s3(position), flip: false, target };
+        let id = self.doc.add(kind);
+        let n = self.doc.features.iter().filter(|f| matches!(&f.kind, FeatureKind::PrintFeature { part: p, .. } if *p == part)).count();
+        if let Some(f) = self.doc.feature_mut(id) {
+            f.name = format!("{} {n}", part.label());
+        }
+        self.select_new_feature(id, &format!("{} added. Change its size and position on the right.", part.label()));
+    }
+
+    /// Splits the selected body (or the last) into pieces that fit the bed.
+    pub(super) fn split_selected(&mut self) {
+        match self.body_or_last() {
+            Some(b) => self.split_body(b),
+            None => self.status = "Select the body to split first.".into(),
+        }
+    }
+
+    /// Adds Split features that cut a body into pieces that fit the bed, joined with dowel
+    /// pins; a body that fits already is cut once through the middle of its longest side.
+    pub(super) fn split_body(&mut self, body: BodyId) {
+        let Some(geo) = self.model.body(body).map(|b| b.geo.clone()) else { return };
+        let s = &self.copilot.settings.print;
+        let (axis, cuts) = crate::split::suggest(&geo, s.bed, crate::print::PLATE_MARGIN);
+        let fits = cuts.is_empty();
+        let cuts: Vec<String> = if fits { vec![String::new()] } else { cuts.iter().map(|c| model::s(*c)).collect() };
+        let mut target = body;
+        let mut first = None;
+        for at in &cuts {
+            let id = self.doc.add(FeatureKind::Split { body: target, axis, at: at.clone(), joint: crate::split::Joint::Dowels, size: crate::split::Joint::Dowels.default_size().into() });
+            first.get_or_insert(id);
+            // the next cut goes through the rest of the body, the second piece
+            target = model::body_id(id, 1);
+        }
+        let n = cuts.len() + 1;
+        let msg = if fits {
+            "It fits the bed already; split it through the middle. Change the cut and the joint on the right.".to_string()
+        } else {
+            format!("Split into {n} pieces across {} with dowel pins, so each fits the {:.0} mm bed.", axis.label(), s.bed[0])
+        };
+        if let Some(id) = first {
+            self.select_new_feature(id, &msg);
+        }
     }
 
     fn insert_hardware(&mut self) {

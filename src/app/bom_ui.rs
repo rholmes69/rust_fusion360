@@ -48,7 +48,9 @@ impl App {
                     for r in &rows {
                         ui.label(r.item.to_string());
                         if ui.link(&r.name).on_hover_text(format!("{:.1} x {:.1} x {:.1} mm, {:.2} cm3", r.size.x, r.size.y, r.size.z, r.volume)).clicked() {
-                            self.sel = super::Sel::Body(r.bodies[0]);
+                            if let Some(b) = r.bodies.first() {
+                                self.sel = super::Sel::Body(*b);
+                            }
                         }
                         ui.label(r.kind);
                         ui.label(&r.material);

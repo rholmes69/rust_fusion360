@@ -496,6 +496,15 @@ pub fn bodies(doc: &crate::model::Document, m: &crate::model::Model, only: Optio
         }
         let name = ap.and_then(|a| a.name.clone()).unwrap_or_else(|| b.name.clone());
         let material = crate::model::MATERIALS[ap.map_or(0, |a| a.material).min(crate::model::MATERIALS.len() - 1)].0.to_string();
+        // the leaves of a print-in-place hinge print together, as one part
+        let hinge = doc.feature(b.from).filter(|f| matches!(f.kind, crate::model::FeatureKind::PrintFeature { part: crate::printable::PrintPart::Hinge, .. }));
+        if let Some(f) = hinge.filter(|_| only.is_none()) {
+            if let Some(first) = out.iter_mut().find(|x: &&mut PrintBody| x.id / 100 == b.from) {
+                first.geo.merge(&g);
+                first.name = f.name.clone();
+                continue;
+            }
+        }
         out.push(PrintBody { id: b.id, name, material, geo: g });
     }
     out

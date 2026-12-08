@@ -18,7 +18,7 @@ pub struct PlateState {
     /// Copies for bodies not set yet (0 = 1); `--copies` on the command line.
     pub default_copies: u32,
     plates: Vec<Vec<Item>>,
-    too_big: Vec<String>,
+    too_big: Vec<(BodyId, String)>,
     /// The design and settings the layout was made from.
     key: u64,
     current: usize,
@@ -95,9 +95,10 @@ impl App {
         for b in &list {
             self.plate.copies.entry(b.id).or_insert(self.plate.default_copies.max(1));
         }
+        let ids: HashMap<String, BodyId> = list.iter().map(|b| (b.name.clone(), b.id)).collect();
         let (plates, too_big) = print::plates(list, &self.plate.copies, &s);
         self.plate.plates = plates.into_iter().map(|p| p.into_iter().map(Item::new).collect()).collect();
-        self.plate.too_big = too_big;
+        self.plate.too_big = too_big.into_iter().filter_map(|n| ids.get(&n).map(|id| (*id, n))).collect();
         self.plate.key = self.plate_key();
         self.plate.current = self.plate.current.min(self.plate.plates.len().saturating_sub(1));
         self.plate.selected = None;
@@ -116,6 +117,7 @@ impl App {
         let mut open = true;
         let mut rearrange = false;
         let mut export: Option<bool> = None;
+        let mut split: Option<BodyId> = None;
         egui::Window::new("Plate").open(&mut open).default_width(560.0).default_pos([ctx.screen_rect().center().x - 280.0, 90.0]).show(ctx, |ui| {
             let st = &mut self.plate;
             let n = st.plates.len();
@@ -223,8 +225,13 @@ impl App {
                     ui.colored_label(crate::theme::ink(240, 90, 90), p);
                 }
             }
-            for name in &st.too_big {
-                ui.colored_label(crate::theme::ink(240, 190, 80), format!("{name} is too big for the {:.0} x {:.0} x {:.0} mm build volume and was left off.", s.bed[0], s.bed[1], s.bed[2]));
+            for (id, name) in &st.too_big {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(crate::theme::ink(240, 190, 80), format!("{name} is too big for the {:.0} x {:.0} x {:.0} mm build volume and was left off.", s.bed[0], s.bed[1], s.bed[2]));
+                    if ui.button("Split to fit").on_hover_text("Cut it into pieces that fit, joined with dowel pins (change the joint in the Split features)").clicked() {
+                        split = Some(*id);
+                    }
+                });
             }
             ui.separator();
             egui::CollapsingHeader::new("Copies").default_open(false).show(ui, |ui| {
@@ -241,6 +248,9 @@ impl App {
         });
         if !open {
             self.plate.open = false;
+        }
+        if let Some(b) = split {
+            self.split_body(b);
         }
         if rearrange {
             self.arrange_plates();
