@@ -126,7 +126,14 @@ profiles and no slicer or network link yet.
 > only the two status commands the community notes confirm as safe are sent, because the firmware can
 > crash on unexpected commands. The Copilot answers "how's my print?" from it, and the MCP server has
 > `printer_status` (also `--printer-status`). Built on a small WebSocket client in `sdcp.rs`, so no new
-> crate. Tested against a pretend printer only; the Centauri Carbon 2 (MQTT) is not supported.
+> crate. Tested against a pretend printer only.
+>
+> **Centauri Carbon 2** (`src/cc2.rs`): discovery on UDP 52700 and the printer's MQTT server on port
+> 1883 (user `elegoo`, the access code from the printer's screen; the printer must be in **LAN Only**
+> mode). FormForge registers, sends the heartbeat and only asks for attributes (1001) and status
+> (1002); the printer's pushed changes are merged into the last full status. **Find printers** finds
+> both models, and an address alone is enough: the link asks which model is there. Its own small MQTT
+> client, so still no new crate. Tested against a pretend Carbon 2; discovery was checked on a real one.
 
 - **Find printers** on the local network (UDP broadcast, port 3000), or enter the IP address. Off until you
   turn it on, LAN only, and nothing goes to Elegoo's cloud.

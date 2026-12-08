@@ -27,6 +27,7 @@ mod solid;
 mod store;
 mod printable;
 mod printer;
+mod cc2;
 mod sdcp;
 mod slicer;
 mod split;

@@ -6,7 +6,8 @@
 //! firmware is known to crash, killing a running print, when it gets commands it does not
 //! expect, so FormForge only ever sends the two confirmed read commands: Cmd 0 (status) and
 //! Cmd 1 (attributes). Nothing is started, paused, stopped or changed, and nothing goes to
-//! Elegoo's cloud. The Centauri Carbon 2 speaks a different protocol (MQTT) and is not supported.
+//! Elegoo's cloud. The Centauri Carbon 2 speaks MQTT instead; that client is in `cc2.rs`, and
+//! [`Link`] picks the right one for the printer.
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,29 @@ const CMD_ATTRIBUTES: u32 = 1;
 /// How often the status is asked for (the printer's own pushes can't be relied on).
 const POLL: Duration = Duration::from_secs(2);
 
+/// Which protocol the printer speaks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Not known yet: asked on connecting.
+    #[default]
+    Auto,
+    /// Centauri Carbon: SDCP over a WebSocket.
+    Carbon,
+    /// Centauri Carbon 2: MQTT, in LAN Only mode, with an access code.
+    Carbon2,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Auto => "Centauri",
+            Kind::Carbon => "Centauri Carbon",
+            Kind::Carbon2 => "Centauri Carbon 2",
+        }
+    }
+}
+
 /// The connection settings (in `settings.json`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,16 +58,21 @@ pub struct LinkSettings {
     pub enabled: bool,
     /// The printer's IP address or host name.
     pub host: String,
-    /// The printer's mainboard id (from discovery or its first answer); requests are addressed to it.
+    /// Carbon: the mainboard id; Carbon 2: the serial number (both from discovery). Requests are
+    /// addressed to it.
     pub mainboard_id: String,
     pub name: String,
     /// A desktop notification when a print finishes or fails.
     pub notify: bool,
+    pub kind: Kind,
+    /// Carbon 2 only: the access code shown on the printer (its MQTT password). Stays in the
+    /// settings file on this computer.
+    pub access_code: String,
 }
 
 impl Default for LinkSettings {
     fn default() -> Self {
-        LinkSettings { enabled: false, host: String::new(), mainboard_id: String::new(), name: String::new(), notify: true }
+        LinkSettings { enabled: false, host: String::new(), mainboard_id: String::new(), name: String::new(), notify: true, kind: Kind::Auto, access_code: String::new() }
     }
 }
 
@@ -56,6 +85,9 @@ pub struct Found {
     pub name: String,
     pub mainboard_id: String,
     pub firmware: String,
+    pub kind: Kind,
+    /// Carbon 2: whether LAN Only mode is on (needed for the local connection).
+    pub lan_only: Option<bool>,
 }
 
 pub fn parse_discovery(text: &str, ip: &str) -> Option<Found> {
@@ -68,7 +100,7 @@ pub fn parse_discovery(text: &str, ip: &str) -> Option<Found> {
     }
     let ip = Some(s("MainboardIP")).filter(|x| !x.is_empty()).unwrap_or_else(|| ip.to_string());
     let name = [s("Name"), s("MachineName")].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| "Centauri".into());
-    Some(Found { ip, name, mainboard_id: id, firmware: s("FirmwareVersion") })
+    Some(Found { ip, name, mainboard_id: id, firmware: s("FirmwareVersion"), kind: Kind::Carbon, lan_only: None })
 }
 
 /// Broadcasts `M99999` on UDP port 3000 (three times, as packets can drop) and collects the
@@ -95,6 +127,19 @@ pub fn discover(wait: Duration) -> Result<Vec<Found>, String> {
         }
     }
     Ok(out)
+}
+
+/// Looks for both kinds of printer at once (Carbon on UDP 3000, Carbon 2 on UDP 52700).
+pub fn discover_all(wait: Duration) -> Result<Vec<Found>, String> {
+    let cc2 = std::thread::spawn(move || crate::cc2::discover(None, wait));
+    let mut out = discover(wait);
+    let more = cc2.join().unwrap_or_else(|_| Err("discovery stopped".into()));
+    match (&mut out, more) {
+        (Ok(list), Ok(m)) => list.extend(m),
+        (Err(_), Ok(m)) => out = Ok(m),
+        _ => {}
+    }
+    out
 }
 
 // ------------------------------------------------------------ messages
@@ -257,16 +302,16 @@ fn request(cmd: u32, mainboard: &str, id: u64) -> String {
 // ------------------------------------------------------------ WebSocket (client, text frames)
 
 /// A small xorshift generator for WebSocket keys and masks (they need not be secret).
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new() -> Rng {
+    pub(crate) fn new() -> Rng {
         let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
         let local = 0u8;
         Rng(t ^ (&local as *const u8 as u64).rotate_left(29) | 1)
     }
 
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -423,7 +468,7 @@ impl Ws {
 /// What the link reports to the window.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Connected { name: String, firmware: String, mainboard_id: String },
+    Connected { name: String, firmware: String, mainboard_id: String, kind: Kind },
     Status(Status),
     Problem(String),
 }
@@ -442,25 +487,127 @@ pub fn latest(max_age: Duration) -> Option<(Status, String)> {
     LATEST.lock().ok()?.as_ref().filter(|l| l.2.elapsed() <= max_age).map(|l| (l.0.clone(), l.1.clone()))
 }
 
-/// A background thread that keeps a connection open and asks for the status every 2 s,
-/// reconnecting when the printer goes away. Dropping it closes the connection.
+/// A background thread that keeps a connection open and follows the status, reconnecting when
+/// the printer goes away. Dropping it closes the connection.
 pub struct Link {
     stop: Arc<AtomicBool>,
     pub rx: mpsc::Receiver<Event>,
-    /// The host it was started with.
-    pub host: String,
+    /// The host, kind and access code it was started with (a change restarts it).
+    pub started: (String, Kind, String),
 }
 
 impl Link {
-    pub fn start(host: &str, mainboard_id: &str, wake: impl Fn() + Send + 'static) -> Link {
+    pub fn key(l: &LinkSettings) -> (String, Kind, String) {
+        (l.host.trim().to_string(), l.kind, l.access_code.trim().to_string())
+    }
+
+    pub fn start(l: &LinkSettings, wake: impl Fn() + Send + 'static) -> Link {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
-        let (h, id, st) = (host.trim().to_string(), mainboard_id.to_string(), stop.clone());
+        let (l2, st) = (l.clone(), stop.clone());
         std::thread::Builder::new()
             .name("printer-link".into())
-            .spawn(move || run(&h, id, &st, &tx, &wake))
+            .spawn(move || run(l2, &st, &tx, &wake))
             .expect("could not start the printer thread");
-        Link { stop, rx, host: host.trim().to_string() }
+        Link { stop, rx, started: Link::key(l) }
+    }
+}
+
+/// Which printer is at `host`, with its id: a Carbon 2 answers its discovery request when asked
+/// directly; anything else is taken to be a Carbon.
+fn identify(l: &LinkSettings) -> (Kind, String, String, Option<bool>) {
+    let host = l.host.trim();
+    if l.kind != Kind::Carbon {
+        if let Ok(found) = crate::cc2::discover(Some(host), Duration::from_millis(1500)) {
+            if let Some(f) = found.into_iter().next() {
+                return (Kind::Carbon2, f.mainboard_id, f.name, f.lan_only);
+            }
+        }
+        if l.kind == Kind::Carbon2 {
+            return (Kind::Carbon2, l.mainboard_id.clone(), l.name.clone(), None);
+        }
+    }
+    (Kind::Carbon, if l.kind == Kind::Carbon { l.mainboard_id.clone() } else { String::new() }, l.name.clone(), None)
+}
+
+fn run(l: LinkSettings, stop: &AtomicBool, tx: &mpsc::Sender<Event>, wake: &dyn Fn()) {
+    let (kind, id, name, lan_only) = identify(&l);
+    if kind == Kind::Carbon2 {
+        if tx.send(Event::Connected { name: name.clone(), firmware: String::new(), mainboard_id: id.clone(), kind }).is_err() {
+            return;
+        }
+        wake();
+        return run_cc2(&l, &id, &name, lan_only, stop, tx, wake);
+    }
+    run_carbon(l.host.trim(), id, stop, tx, wake)
+}
+
+fn wait(stop: &AtomicBool, d: Duration) -> bool {
+    let until = Instant::now() + d;
+    while Instant::now() < until {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    true
+}
+
+fn run_cc2(l: &LinkSettings, sn: &str, name: &str, lan_only: Option<bool>, stop: &AtomicBool, tx: &mpsc::Sender<Event>, wake: &dyn Fn()) {
+    let host = l.host.trim();
+    let mut backoff = Duration::from_secs(2);
+    while !stop.load(Ordering::Relaxed) {
+        let problem = if sn.is_empty() {
+            format!("no Centauri Carbon 2 answered at {host}; check the address, or use Find printers")
+        } else if l.access_code.trim().is_empty() {
+            "type the access code shown on the printer (Settings > Network > LAN Only Mode)".to_string()
+        } else {
+            match session_cc2(host, sn, l.access_code.trim(), name, stop, tx, wake) {
+                Ok(()) => return,
+                Err(e) if lan_only == Some(false) => format!("{e}. LAN Only mode is off on the printer: turn it on in Settings > Network"),
+                Err(e) => e,
+            }
+        };
+        if tx.send(Event::Problem(problem)).is_err() {
+            return;
+        }
+        wake();
+        if !wait(stop, backoff) {
+            return;
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn session_cc2(host: &str, sn: &str, code: &str, name: &str, stop: &AtomicBool, tx: &mpsc::Sender<Event>, wake: &dyn Fn()) -> Result<(), String> {
+    use crate::cc2::{Session, Update};
+    let mut s = Session::open(host, sn, code)?;
+    let mut name = name.to_string();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        s.tick()?;
+        let sent = match s.poll()? {
+            Update::Status(st) => {
+                set_latest(&st, &name);
+                tx.send(Event::Status(st))
+            }
+            Update::Attributes { name: n, firmware } => {
+                if !n.is_empty() {
+                    name = n;
+                }
+                tx.send(Event::Connected { name: name.clone(), firmware, mainboard_id: sn.to_string(), kind: Kind::Carbon2 })
+            }
+            Update::Nothing => Ok(()),
+        };
+        if sent.is_err() {
+            return Ok(());
+        }
+        wake();
+        if s.last_heard.elapsed() > Duration::from_secs(30) {
+            return Err(format!("no answer from the printer at {host} for 30 s"));
+        }
     }
 }
 
@@ -470,7 +617,7 @@ impl Drop for Link {
     }
 }
 
-fn run(host: &str, mut id: String, stop: &AtomicBool, tx: &mpsc::Sender<Event>, wake: &dyn Fn()) {
+fn run_carbon(host: &str, mut id: String, stop: &AtomicBool, tx: &mpsc::Sender<Event>, wake: &dyn Fn()) {
     let mut backoff = Duration::from_secs(2);
     let mut name = String::new();
     while !stop.load(Ordering::Relaxed) {
@@ -483,12 +630,8 @@ fn run(host: &str, mut id: String, stop: &AtomicBool, tx: &mpsc::Sender<Event>, 
                 wake();
             }
         }
-        let until = Instant::now() + backoff;
-        while Instant::now() < until {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(250));
+        if !wait(stop, backoff) {
+            return;
         }
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }
@@ -535,7 +678,7 @@ fn session(host: &str, id: &mut String, name: &mut String, stop: &AtomicBool, tx
                         *id = mainboard_id.clone();
                     }
                     *name = nm.clone();
-                    if tx.send(Event::Connected { name: nm, firmware, mainboard_id }).is_err() {
+                    if tx.send(Event::Connected { name: nm, firmware, mainboard_id, kind: Kind::Carbon }).is_err() {
                         return Ok(());
                     }
                     wake();
@@ -625,8 +768,17 @@ pub fn status_report(ask: bool) -> String {
     if !ask {
         return format!("No status from the printer at {} yet.", l.host);
     }
-    match query_once(&l.host, &l.mainboard_id, Duration::from_secs(6)) {
-        Ok((s, name)) => status_text(&s, if name.is_empty() { &l.name } else { &name }),
+    let (kind, id, name, _) = identify(&l);
+    let r = if kind == Kind::Carbon2 {
+        if l.access_code.trim().is_empty() {
+            return "The printer is a Centauri Carbon 2: type its access code in the Printer window first.".into();
+        }
+        crate::cc2::query_once(&l.host, &id, l.access_code.trim(), Duration::from_secs(8))
+    } else {
+        query_once(&l.host, &id, Duration::from_secs(6))
+    };
+    match r {
+        Ok((s, n)) => status_text(&s, [n, name, l.name.clone()].iter().find(|x| !x.is_empty()).map(String::as_str).unwrap_or("")),
         Err(e) => format!("Could not read the printer: {e}."),
     }
 }

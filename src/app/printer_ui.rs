@@ -3,7 +3,7 @@
 //! when a print finishes, fails or pauses. The connection is off until the user turns it on.
 
 use super::App;
-use crate::sdcp::{self, Event, Found, Link, Status};
+use crate::sdcp::{self, Event, Found, Kind, Link, Status};
 use eframe::egui::{self, RichText};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -19,6 +19,8 @@ pub struct PrinterState {
     updated: Option<Instant>,
     /// The address being typed (applied on Enter or when the field loses focus).
     host_edit: Option<String>,
+    /// The access code being typed (Carbon 2), applied the same way.
+    code_edit: Option<String>,
     finding: Option<mpsc::Receiver<Result<Vec<Found>, String>>>,
     found: Option<Result<Vec<Found>, String>>,
 }
@@ -34,9 +36,9 @@ impl App {
                 self.printer.info = None;
                 self.printer.problem = None;
             }
-        } else if !self.printer.link.as_ref().is_some_and(|k| k.host == l.host.trim()) {
+        } else if !self.printer.link.as_ref().is_some_and(|k| k.started == Link::key(&l)) {
             let c = ctx.clone();
-            self.printer.link = Some(Link::start(&l.host, &l.mainboard_id, move || c.request_repaint()));
+            self.printer.link = Some(Link::start(&l, move || c.request_repaint()));
             self.printer.status = None;
             self.printer.info = None;
             self.printer.problem = None;
@@ -44,12 +46,20 @@ impl App {
         let events: Vec<Event> = self.printer.link.as_ref().map(|k| k.rx.try_iter().collect()).unwrap_or_default();
         for e in events {
             match e {
-                Event::Connected { name, firmware, mainboard_id } => {
+                Event::Connected { name, firmware, mainboard_id, kind } => {
                     self.printer.info = Some((name.clone(), firmware));
-                    self.printer.problem = None;
                     let pl = &mut self.copilot.settings.printer_link;
                     let new_id = !mainboard_id.is_empty() && pl.mainboard_id != mainboard_id;
                     let new_name = !name.is_empty() && pl.name != name;
+                    // learning the kind restarts the link with it, so it isn't asked again
+                    if pl.kind == Kind::Auto && kind != Kind::Auto {
+                        pl.kind = kind;
+                        if let Some(k) = self.printer.link.as_mut() {
+                            k.started.1 = kind;
+                        }
+                        let _ = self.copilot.settings.save();
+                    }
+                    let pl = &mut self.copilot.settings.printer_link;
                     if new_id || new_name {
                         if new_id {
                             pl.mainboard_id = mainboard_id;
@@ -109,30 +119,50 @@ impl App {
                     pl.host = edit.trim().to_string();
                     pl.mainboard_id.clear();
                     pl.name.clear();
+                    pl.kind = Kind::Auto;
                     changed = true;
                 }
                 if st.finding.is_some() {
                     ui.spinner();
                     ui.label("Looking...");
-                } else if ui.button("Find printers").on_hover_text("Ask the local network which Centauri printers are there (UDP broadcast on port 3000)").clicked() {
+                } else if ui.button("Find printers").on_hover_text("Ask the local network which Centauri printers are there (Carbon: UDP port 3000; Carbon 2: UDP port 52700)").clicked() {
                     find = true;
                 }
             });
+            if pl.kind != Kind::Carbon {
+                ui.horizontal(|ui| {
+                    ui.label("Access code");
+                    let edit = st.code_edit.get_or_insert_with(|| pl.access_code.clone());
+                    let r = ui
+                        .add(egui::TextEdit::singleline(edit).password(true).desired_width(110.0))
+                        .on_hover_text("Centauri Carbon 2 only: the code shown on the printer under Settings > Network > LAN Only Mode. It stays in FormForge's settings on this computer.");
+                    if r.lost_focus() && edit.trim() != pl.access_code.trim() {
+                        pl.access_code = edit.trim().to_string();
+                        changed = true;
+                    }
+                    ui.label(RichText::new(if pl.kind == Kind::Carbon2 { "(on the printer: Settings > Network)" } else { "(Carbon 2 only)" }).weak());
+                });
+            }
             match &st.found {
                 Some(Ok(list)) if list.is_empty() => {
-                    ui.label(RichText::new("No printer answered. Check that it is on and on the same network, or type its address (on the printer: Settings > Network). The Centauri Carbon 2 doesn't answer this search.").weak());
+                    ui.label(RichText::new("No printer answered. Check that it is on and on the same network, or type its address (on the printer: Settings > Network).").weak());
                 }
                 Some(Ok(list)) => {
                     for f in list.clone() {
-                        let label = format!("Use {} at {}{}", f.name, f.ip, if f.firmware.is_empty() { String::new() } else { format!(" ({})", f.firmware) });
+                        let what = if f.firmware.is_empty() { f.kind.label().to_string() } else { f.firmware.clone() };
+                        let label = format!("Use {} ({what}) at {}", f.name, f.ip);
                         if ui.button(label).clicked() {
                             pl.host = f.ip.clone();
                             pl.mainboard_id = f.mainboard_id.clone();
                             pl.name = f.name.clone();
+                            pl.kind = f.kind;
                             pl.enabled = true;
-                            st.host_edit = Some(f.ip);
+                            st.host_edit = Some(f.ip.clone());
                             st.found = None;
                             changed = true;
+                        }
+                        if f.lan_only == Some(false) {
+                            ui.label(RichText::new(format!("{} is not in LAN Only mode. Turn it on (on the printer: Settings > Network > LAN Only Mode) and type the access code it shows.", f.name)).color(ink(240, 190, 80)));
                         }
                     }
                 }
@@ -196,7 +226,7 @@ impl App {
             ui.separator();
             changed |= ui.checkbox(&mut pl.notify, "Desktop notification when a print finishes, fails or pauses").changed();
             ui.label(
-                RichText::new("Read-only: FormForge asks for the status every 2 s and never sends a print command. Works with the Centauri Carbon (SDCP on port 3030); the Centauri Carbon 2 uses another protocol and is not supported yet.")
+                RichText::new("Read-only: FormForge only asks for the status and never sends a print command. Centauri Carbon: SDCP on port 3030. Centauri Carbon 2: MQTT on port 1883, in LAN Only mode with the access code; it uses one of the few connections the printer allows.")
                     .weak(),
             );
         });
@@ -217,7 +247,7 @@ impl App {
             let (tx, rx) = mpsc::channel();
             let c = ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(sdcp::discover(Duration::from_secs(3)));
+                let _ = tx.send(sdcp::discover_all(Duration::from_secs(3)));
                 c.request_repaint();
             });
             self.printer.finding = Some(rx);
