@@ -27,6 +27,8 @@ mod solid;
 mod store;
 mod printable;
 mod printer;
+mod sdcp;
+mod slicer;
 mod split;
 mod theme;
 mod three_mf;
@@ -40,7 +42,10 @@ fn main() -> eframe::Result<()> {
     //           | --export-3mf <out.3mf> <design.formforge> [--lay-out]
     //           | --print-check <design.formforge>
     //           | --export-plates <folder> <design.formforge> [--copies N]
-    //           | [--plate] [--copies N]   (open the Plate window)
+    //           | --slice-plates <folder> <design.formforge> [--copies N]   (export and slice each plate)
+    //           | --printer-status   (one read of the printer's status, if the connection is on)
+    //           | [--plate] [--copies N] [--slice]   (open the Plate window; --slice slices plate 1)
+    //           | [--printer]   (open the Printer window)
     //           | [--select <feature name>]   (select a feature in the timeline)
     //           | --collisions <design.formforge>
     //           | --bom <design.formforge>   | --drawing <out.svg> <design.formforge>
@@ -87,7 +92,11 @@ fn main() -> eframe::Result<()> {
         mcp::serve_stdio(&mut host);
         std::process::exit(0);
     }
-    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--export-plates" || a == "--print-check" || a == "--collisions" || a == "--bom" || a == "--drawing") {
+    if argv.iter().any(|a| a == "--printer-status") {
+        println!("{}", sdcp::status_report(true));
+        std::process::exit(0);
+    }
+    if let Some(i) = argv.iter().position(|a| a == "--export-3mf" || a == "--export-plates" || a == "--slice-plates" || a == "--print-check" || a == "--collisions" || a == "--bom" || a == "--drawing") {
         match print_cli(&argv, i) {
             Ok(msg) => {
                 println!("{}", msg.trim_end());
@@ -110,6 +119,8 @@ fn main() -> eframe::Result<()> {
     let mut open_arm = false;
     let mut open_bom = false;
     let mut open_plate = false;
+    let mut slice_now = false;
+    let mut open_printer = false;
     let mut copies = 0u32;
     let mut select: Option<String> = None;
     let mut args = argv.into_iter();
@@ -126,6 +137,8 @@ fn main() -> eframe::Result<()> {
             "--arm" => open_arm = true,
             "--parts" => open_bom = true,
             "--plate" => open_plate = true,
+            "--slice" => slice_now = true,
+            "--printer" => open_printer = true,
             "--select" => select = args.next(),
             "--copies" => copies = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
             "--sample" => sample = args.next(),
@@ -150,7 +163,9 @@ fn main() -> eframe::Result<()> {
             a.motion.open = open_motion;
             a.arm.open = open_arm;
             a.bom.open = open_bom;
-            a.plate.open = open_plate;
+            a.plate.open = open_plate || slice_now;
+            a.plate.slice_on_start = slice_now;
+            a.printer.open = open_printer;
             a.plate.default_copies = copies;
             if let Some(name) = &select {
                 a.select_feature_named(name);
@@ -234,7 +249,7 @@ fn print_cli(argv: &[String], i: usize) -> Result<String, String> {
         let m = model::replay(&doc);
         return Ok(print::report_text(&doc, &m, &s));
     }
-    if argv[i] == "--export-plates" {
+    if argv[i] == "--export-plates" || argv[i] == "--slice-plates" {
         return export_plates_cli(argv, i, &s);
     }
     let out = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give a .3mf path after --export-3mf")?;
@@ -260,8 +275,12 @@ warning: off the {:.0} x {:.0} mm bed: {}", s.bed[0], s.bed[1], off.join(", ")) 
 
 /// `--export-plates <folder> <design> [--copies N]`: lays the visible bodies flat, packs them
 /// (N copies of each) onto the printer's plates and writes `plate 1.3mf`, `plate 2.3mf`, ...
+///
+/// `--slice-plates` does the same and then slices each plate with Elegoo Slicer, printing the
+/// time, filament and cost the slicer worked out; the G-code goes in a folder next to each 3MF.
 fn export_plates_cli(argv: &[String], i: usize, s: &print::PrintSettings) -> Result<String, String> {
-    let dir = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("give a folder after --export-plates")?;
+    let slice = argv[i] == "--slice-plates";
+    let dir = argv.get(i + 1).filter(|a| !a.starts_with("--")).ok_or_else(|| format!("give a folder after {}", argv[i]))?;
     let mut skip = vec![i, i + 1];
     let mut n = 1u32;
     if let Some(k) = argv.iter().position(|a| a == "--copies") {
@@ -290,6 +309,26 @@ fn export_plates_cli(argv: &[String], i: usize, s: &print::PrintSettings) -> Res
         out += &format!("\nwrote {}: {} objects", file.display(), p.len());
         for problem in print::plate_problems(p, s) {
             out += &format!("\nwarning: {problem}");
+        }
+        if slice {
+            let set = settings::Settings::load().slicer;
+            let exe = slicer::find(&set).ok_or("Elegoo Slicer is not installed (or set its path in the Plate window's Slicer settings)")?;
+            let job = slicer::Job { exe, model: file.clone(), out_dir: dir.join(format!("plate {}", k + 1)), print: s.clone(), slicer: set };
+            let r = slicer::slice(&job, &std::sync::atomic::AtomicBool::new(false))?;
+            out += &format!(
+                "\nsliced with {} in {:.0} s ({} / {} / {}): {}, {:.1} g of filament ({:.2} m), cost {:.2}, {} layers\nwrote {}",
+                r.slicer,
+                r.took,
+                r.profiles.machine,
+                r.profiles.process,
+                r.profiles.filament,
+                slicer::format_duration(r.stats.seconds),
+                r.stats.grams,
+                r.stats.filament_mm / 1000.0,
+                r.stats.cost,
+                r.stats.layers,
+                r.gcode.display()
+            );
         }
     }
     if !too_big.is_empty() {
