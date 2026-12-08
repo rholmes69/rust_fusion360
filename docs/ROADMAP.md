@@ -86,7 +86,15 @@ profiles and no slicer or network link yet.
 - Copilot and MCP actions for each, so "add a print-in-place hinge here" works.
 - *Builds on:* `prims.rs`, `hardware.rs`, `copilot.rs` actions, `mcp.rs` tools, `print.rs` overhang check.
 
-## 6. Slice with Elegoo Slicer or OrcaSlicer
+## 6. Slice with Elegoo Slicer or OrcaSlicer (done)
+> `src/slicer.rs` and the Plate window: **Slice plate** / **Slice all** run the slicer's command line in
+> the background with each profile merged with its parents, and show the slicer's time, grams, metres
+> and cost (from the filament profile's price); **Save G-code...** keeps the file. **Open in slicer**
+> opens the plate in the slicer's window. **Slicer settings** holds the slicer path (found in
+> `Program Files` on every drive when empty), the quality and the filament. The BOM window and its
+> Markdown export list the sliced plates. `--slice-plates <folder> <design>` does it without a window.
+> The slicer's window picks its own printer profile; FormForge can't choose it there.
+
 - **Send to slicer** opens the plate's 3MF in Elegoo Slicer, with the Centauri Carbon profile selected
   in the slicer itself.
 - **Headless slicing** in the background with the slicer's command line. Tested with Elegoo Slicer
@@ -111,7 +119,15 @@ profiles and no slicer or network link yet.
 - The slicer path is set in Settings and found automatically in `Program Files` on every drive.
 - *Builds on:* item 3, `three_mf.rs`, `bom.rs`.
 
-## 7. Printer connection and live status
+## 7. Printer connection and live status (done)
+> `src/sdcp.rs` and the **Printer** window (toolbar **Printer**): off until turned on; **Find printers**
+> (UDP broadcast) or an address; state, file, progress, layer, time left and temperatures every 2 s; a
+> status-bar badge; a Windows notification when a print finishes, fails, stops or pauses. Read-only:
+> only the two status commands the community notes confirm as safe are sent, because the firmware can
+> crash on unexpected commands. The Copilot answers "how's my print?" from it, and the MCP server has
+> `printer_status` (also `--printer-status`). Built on a small WebSocket client in `sdcp.rs`, so no new
+> crate. Tested against a pretend printer only; the Centauri Carbon 2 (MQTT) is not supported.
+
 - **Find printers** on the local network (UDP broadcast, port 3000), or enter the IP address. Off until you
   turn it on, LAN only, and nothing goes to Elegoo's cloud.
 - A **Printer** panel with the state, the current file, progress, layer, time left, and the nozzle, bed and
@@ -154,13 +170,13 @@ profiles and no slicer or network link yet.
 | 3 | **3. Plate layout** | Needed by slicing and printing; mostly reuses `print::arrange`. |
 | 4 | **5. Print-ready robot features** (done) | High value for robot parts and pure geometry, so no network risk. |
 | 5 | **4. Split oversize parts** (done) | Uses the joints from 5 and the clearances from 2; CSG cuts are the riskiest geometry here. |
-| 6 | **6. Slice** | Elegoo Slicer is installed and its command line works; gives real print times to the BOM. |
-| 7 | **7. Connection and status** | First networked item; read-only, so safe for testing the unofficial protocol on your printer. |
+| 6 | **6. Slice** (done) | Elegoo Slicer is installed and its command line works; gives real print times to the BOM. |
+| 7 | **7. Connection and status** (done) | First networked item; read-only, so safe for testing the unofficial protocol on your printer. |
 | 8 | **8. Upload and print** | Needs 6 and 7, and must be tested carefully on the real printer. |
 | 9 | **9. Camera** | Needs 7; the AI check is optional and uses vision models, so RAM or cloud cost applies. |
 | 10 | **10. Multi-colour** | Only for the Centauri Carbon 2 with CANVAS; last, and skipped otherwise. |
 
-**Machine limits:** about 4–7 GB of free RAM, so builds run with `-j 1` and no incremental cache. A new
-WebSocket crate (item 7) needs a one-time online `cargo fetch`; today's builds run `--offline`. Local
+**Machine limits:** about 4–7 GB of free RAM, so builds run with `-j 1` and no incremental cache. Item 7
+uses its own small WebSocket client, so builds still run `--offline`. Local
 vision models for item 9 should be 3–4B (for example `qwen2.5vl:3b`). Items 7–9 need the printer
 on the same network as this PC to test.

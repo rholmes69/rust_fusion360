@@ -333,6 +333,12 @@ impl App {
         self.copilot.entries.push(ChatEntry { role: Role::User, text: prompt.clone(), log: vec![], meta: String::new() });
         self.copilot.scroll_to_end = true;
         let selected = self.selected_body();
+        // questions about the printer are answered from the printer connection
+        if self.copilot.pictures.is_empty() && model_override.is_none() && copilot::asks_printer_status(&prompt) {
+            let text = crate::sdcp::status_report(false);
+            self.copilot.entries.push(ChatEntry { role: Role::Assistant, text, log: vec![], meta: "printer connection (no model)".into() });
+            return;
+        }
         // instant rules for simple requests (no model, works offline)
         if self.copilot.pictures.is_empty() && model_override.is_none() {
             if let Some(cmds) = copilot::parse_simple(&prompt) {

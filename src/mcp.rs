@@ -55,6 +55,7 @@ pub fn tools() -> Value {
         tool("print_check", "Printability report for every visible body: thin walls, overhangs, bridges, bed fit, best orientation.", json!({}), &[], false),
         tool("collision_check", "Collisions in the current pose, through every joint's range and through the keyed motion.", json!({}), &[], false),
         tool("bom", "Bill of materials as Markdown: parts, hardware with quantities, materials, mass, print time.", json!({}), &[], false),
+        tool("printer_status", "The 3D printer's live status (read-only): state, file, progress, layer, time left, nozzle/bed/chamber temperatures. Needs the printer connection turned on in FormForge's Printer window.", json!({}), &[], false),
         tool("drawing", "An SVG assembly drawing (front, top, right and iso views, dimensions, balloons, BOM). Returns the SVG text; use it as the picture of the design.", json!({}), &[], false),
         tool("export", "Write the visible bodies to a file: format stl, obj, 3mf or svg (drawing).", json!({"path": {"type": "string", "description": "Absolute path of the file to write"}, "format": {"type": "string", "enum": ["stl", "obj", "3mf", "svg"]}}), &["path"], true),
         tool("new_design", "Start a new, empty design (the current one is replaced; unsaved changes are lost in headless mode).", json!({}), &[], true),
@@ -158,6 +159,7 @@ pub fn call_tool(host: &mut dyn Host, name: &str, args: &Value) -> Value {
         "print_check" => text(crate::print::report_text(&doc, &m, &crate::settings::Settings::load().print)),
         "collision_check" => text(crate::motion::report_text(&doc, &m)),
         "bom" => text(crate::bom::to_markdown("design", &crate::bom::bom(&doc, &m))),
+        "printer_status" => text(crate::sdcp::status_report(true)),
         "drawing" => text(crate::bom::drawing_svg(&doc, &m, &host.path().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string())).unwrap_or_else(|| "design".into()), &crate::store::format_time(crate::store::now()))),
         "export" => {
             let Some(p) = arg(args, "path") else { return error_result("give path") };

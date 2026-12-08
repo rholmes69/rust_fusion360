@@ -33,6 +33,10 @@ pub struct Settings {
     pub theme: String,
     /// Measured hole and peg fits, by "printer/material" (see `printer::fit_key`).
     pub fits: std::collections::BTreeMap<String, crate::printer::Fit>,
+    /// Elegoo Slicer / OrcaSlicer and the profiles to slice with.
+    pub slicer: crate::slicer::SlicerSettings,
+    /// The read-only link to the printer on the local network (off by default).
+    pub printer_link: crate::sdcp::LinkSettings,
 }
 
 impl Default for Settings {
@@ -52,6 +56,8 @@ impl Default for Settings {
             mcp_port: 8765,
             theme: crate::theme::DEFAULT.into(),
             fits: Default::default(),
+            slicer: Default::default(),
+            printer_link: Default::default(),
         }
     }
 }

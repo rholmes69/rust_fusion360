@@ -1799,6 +1799,30 @@ pub fn check_design(doc: &Document, m: &Model, b: &Batch) -> Vec<String> {
 // Instant rules (no model)
 // ---------------------------------------------------------------------------------------
 
+/// Is this a question about the 3D printer's live status ("how's my print going?")? Those are
+/// answered from the printer connection, without a model.
+pub fn asks_printer_status(text: &str) -> bool {
+    let t = text.trim().trim_end_matches(['?', '.', '!']).to_ascii_lowercase().replace('\u{2019}', "'");
+    const PHRASES: [&str; 12] = [
+        "printer status",
+        "print status",
+        "print progress",
+        "how is my print",
+        "how's my print",
+        "hows my print",
+        "how is the print",
+        "how's the print",
+        "is my print done",
+        "is the print done",
+        "is my print finished",
+        "is the print finished",
+    ];
+    if PHRASES.iter().any(|p| t.contains(p)) {
+        return true;
+    }
+    t.contains("printer") && ["doing", "status", "progress", "time left", "temperature", "how long"].iter().any(|w| t.contains(w))
+}
+
 /// Simple requests handled without a model.
 pub fn parse_simple(text: &str) -> Option<Vec<Command>> {
     let t = text.trim().trim_end_matches(['.', '!']).to_ascii_lowercase();
@@ -2142,5 +2166,15 @@ mod tests {
         assert!(errors(&log).is_empty(), "{log:?}");
         assert!(matches!(&doc.features[4].kind, FeatureKind::Split { joint: crate::split::Joint::Dovetail, .. }));
         assert!(model::replay(&doc).errors.is_empty());
+    }
+
+    #[test]
+    fn printer_questions_are_not_design_commands() {
+        for q in ["How's my print going?", "printer status", "what is the printer doing", "Is the print done yet?", "how long left on the printer"] {
+            assert!(asks_printer_status(q), "{q}");
+        }
+        for q in ["make a print-in-place hinge", "add a box for the printer", "check the print", "print check"] {
+            assert!(!asks_printer_status(q), "{q}");
+        }
     }
 }
