@@ -133,6 +133,8 @@ fn kind_short(k: &FeatureKind) -> &'static str {
         FeatureKind::ScrewHole { .. } => "SH",
         FeatureKind::Shell { .. } => "SL",
         FeatureKind::Rib { .. } => "RI",
+        FeatureKind::PrintFeature { .. } => "PF",
+        FeatureKind::Split { .. } => "SP",
     }
 }
 
@@ -141,7 +143,8 @@ fn kind_color(k: &FeatureKind) -> Color32 {
         FeatureKind::Sketch(_) => crate::theme::ink(120, 180, 250),
         FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } => crate::theme::ink(250, 170, 80),
         FeatureKind::Gear { .. } | FeatureKind::ServoMount { .. } | FeatureKind::RobotLink { .. } => crate::theme::ink(130, 220, 150),
-        FeatureKind::Hardware { .. } | FeatureKind::ScrewHole { .. } => crate::theme::ink(240, 200, 110),
+        FeatureKind::Hardware { .. } | FeatureKind::ScrewHole { .. } | FeatureKind::PrintFeature { .. } => crate::theme::ink(240, 200, 110),
+        FeatureKind::Split { .. } => crate::theme::ink(200, 150, 240),
         FeatureKind::Move { .. } | FeatureKind::Pattern { .. } | FeatureKind::Mirror { .. } | FeatureKind::Combine { .. } => crate::theme::ink(200, 150, 240),
         _ => crate::theme::ink(220, 220, 220),
     }
@@ -295,6 +298,7 @@ impl App {
                     ui.separator();
                 };
                 let mut act: Option<&'static str> = None;
+                let mut print_part: Option<crate::printable::PrintPart> = None;
                 let mut plane = self.new_sketch_plane;
                 group(ui, "SKETCH", &mut |ui| {
                     if ui.button(RichText::new("Create Sketch").strong()).on_hover_text("Start a 2D sketch on the chosen plane").clicked() {
@@ -355,6 +359,11 @@ impl App {
                         act = Some("Motion");
                     }
                 });
+                // a group is only wrapped after it overflows: start a new row when this one is
+                // nearly full, so INSERT and PRINT-READY are not cut off at the window edge
+                if ui.max_rect().right() - ui.cursor().min.x < 240.0 {
+                    ui.end_row();
+                }
                 group(ui, "INSERT", &mut |ui| {
                     if ui.button("Hardware").on_hover_text("Screws, nuts, washers, standoffs, bearings, shafts, servos and horns").clicked() {
                         act = Some("Hardware");
@@ -364,6 +373,19 @@ impl App {
                     }
                     if ui.button("Library").on_hover_text("Insert a saved part, or save this design as one").clicked() {
                         act = Some("Library");
+                    }
+                });
+                group(ui, "PRINT-READY", &mut |ui| {
+                    ui.menu_button("Print Features", |ui| {
+                        for part in crate::printable::PrintPart::ALL {
+                            if ui.button(part.label()).on_hover_text(part.help()).clicked() {
+                                print_part = Some(part);
+                                ui.close_menu();
+                            }
+                        }
+                    }).response.on_hover_text("Insert boss, nut pocket, teardrop hole, snap-fit arm and print-in-place hinge");
+                    if ui.button("Split").on_hover_text("Cut the selected body into pieces that fit the printer, with dowels, a dovetail or bolted ears").clicked() {
+                        act = Some("Split");
                     }
                 });
                 if ui.button("Parameters").on_hover_text("Named values that drive dimensions").clicked() {
@@ -402,7 +424,11 @@ impl App {
                     Some("Library") => self.open_library(),
                     Some("Hardware") => self.hw.open = true,
                     Some("ScrewHole") => self.add_screw_hole(),
+                    Some("Split") => self.split_selected(),
                     _ => {}
+                }
+                if let Some(p) = print_part {
+                    self.add_print_part(p);
                 }
             });
         });
@@ -810,6 +836,7 @@ impl App {
 
     fn props_feature(&mut self, ui: &mut egui::Ui, id: FeatureId) {
         let vars = self.model.vars.clone();
+        let print_material = crate::printer::material(&self.copilot.settings.print.material);
         let bodies = self.body_list();
         let err = self.model.errors.get(&id).cloned();
         let editing = self.sketch.as_ref().is_some_and(|s| s.id == id);
@@ -1201,6 +1228,125 @@ impl App {
                     });
                 });
                 ui.label(RichText::new("The line lies in the plane; the rib fills from it across the plane until it meets the body.").weak());
+            }
+            FeatureKind::PrintFeature { part, size, length, width, undercut, plane, position, flip, target } => {
+                use crate::printable::PrintPart;
+                row(ui, "Part", |ui| {
+                    egui::ComboBox::from_id_salt("pfpart").selected_text(part.label()).show_ui(ui, |ui| {
+                        for p in PrintPart::ALL {
+                            if ui.selectable_label(*part == p, p.label()).clicked() && *part != p {
+                                *part = p;
+                                let d = p.defaults();
+                                *size = d[0].into();
+                                *length = d[1].into();
+                                *width = d[2].into();
+                                *undercut = d[3].into();
+                                *plane = p.default_plane();
+                            }
+                        }
+                    });
+                });
+                let [f_size, f_len, f_width, f_under] = part.fields();
+                if let Some(l) = f_size {
+                    row(ui, l, |ui| {
+                        if matches!(part, PrintPart::InsertBoss | PrintPart::NutPocket) {
+                            egui::ComboBox::from_id_salt("pfsize").selected_text(size.as_str()).show_ui(ui, |ui| {
+                                for m in crate::hardware::METRIC {
+                                    ui.selectable_value(size, m.name.to_string(), m.name);
+                                }
+                            });
+                        } else {
+                            ui.text_edit_singleline(size);
+                        }
+                    });
+                }
+                for (l, v) in [(f_len, &mut *length), (f_width, &mut *width), (f_under, &mut *undercut)] {
+                    if let Some(l) = l {
+                        row(ui, l, |ui| {
+                            expr_edit(ui, v, &vars);
+                        });
+                    }
+                }
+                row(ui, "Plane", |ui| plane_combo(ui, "pfplane", plane));
+                xyz(ui, "Position", position, &vars);
+                if let Some(l) = part.flip_label() {
+                    ui.checkbox(flip, l);
+                }
+                if !part.makes_bodies() {
+                    row(ui, "Body", |ui| {
+                        let label = target.and_then(|t| bodies.iter().find(|b| b.0 == t)).map(|b| b.1.clone()).unwrap_or_else(|| "The last body".into());
+                        egui::ComboBox::from_id_salt("pfbody").selected_text(label).show_ui(ui, |ui| {
+                            ui.selectable_value(target, None, "The last body");
+                            for (id, n) in &bodies {
+                                ui.selectable_value(target, Some(*id), n);
+                            }
+                        });
+                    });
+                }
+                ui.label(RichText::new(part.help()).weak());
+                let ev = |e: &String| expr::eval(e, &vars).unwrap_or(0.0);
+                let spec = crate::printable::Spec { part: *part, size, length: ev(length), width: ev(width), undercut: ev(undercut), plane: *plane, origin: [0.0; 3], flip: *flip, fit: crate::printer::design_fit(&vars) };
+                ui.label(RichText::new(crate::printable::describe(&spec)).weak());
+                if *part == PrintPart::SnapFit {
+                    if let (Some(m), Ok(t)) = (print_material, size.trim().parse::<f64>()) {
+                        let strain = crate::printable::snap_strain(spec.length, t, spec.undercut);
+                        let best = crate::printable::snap_undercut(spec.length, t, m.snap_strain);
+                        if strain > m.snap_strain * 1.05 {
+                            ui.colored_label(crate::theme::ink(240, 190, 80), format!("{} takes about {:.1} % again and again: make the hook {:.2} mm or less, or the arm longer or thinner.", m.name, m.snap_strain * 100.0, best));
+                        } else {
+                            ui.label(RichText::new(format!("Fine for {} (up to {:.1} %).", m.name, m.snap_strain * 100.0)).weak());
+                        }
+                        if ui.small_button(format!("Hook for {}", m.name)).on_hover_text("The deepest hook the material takes again and again").clicked() {
+                            *undercut = model::s((best * 100.0).floor() / 100.0);
+                        }
+                    }
+                }
+            }
+            FeatureKind::Split { body, axis, at, joint, size } => {
+                // the split replaces its body, so name the pieces it became
+                let pieces: Vec<String> = (0..2).filter_map(|k| bodies.iter().find(|b| b.0 == model::body_id(id, k)).map(|b| b.1.clone())).collect();
+                row(ui, "Body", |ui| {
+                    let label = bodies.iter().find(|b| b.0 == *body).map(|b| b.1.clone()).unwrap_or_else(|| if pieces.is_empty() { "(gone)".into() } else { format!("split into {}", pieces.join(" + ")) });
+                    egui::ComboBox::from_id_salt("spbody").selected_text(label).show_ui(ui, |ui| {
+                        for (id, n) in &bodies {
+                            ui.selectable_value(body, *id, n);
+                        }
+                    });
+                });
+                row(ui, "Across", |ui| axis_combo(ui, "spaxis", axis));
+                row(ui, "Cut at", |ui| {
+                    expr_edit(ui, at, &vars);
+                });
+                ui.label(RichText::new("World position along the axis, in mm; empty cuts through the middle.").weak());
+                row(ui, "Joint", |ui| {
+                    egui::ComboBox::from_id_salt("spjoint").selected_text(joint.label()).show_ui(ui, |ui| {
+                        for j in crate::split::Joint::ALL {
+                            if ui.selectable_label(*joint == j, j.label()).clicked() && *joint != j {
+                                *joint = j;
+                                *size = j.default_size().into();
+                            }
+                        }
+                    });
+                });
+                if let Some(l) = joint.size_label() {
+                    row(ui, l, |ui| {
+                        if *joint == crate::split::Joint::Bolts {
+                            egui::ComboBox::from_id_salt("spsize").selected_text(size.as_str()).show_ui(ui, |ui| {
+                                for m in crate::hardware::METRIC {
+                                    ui.selectable_value(size, m.name.to_string(), m.name);
+                                }
+                            });
+                        } else {
+                            ui.text_edit_singleline(size);
+                        }
+                    });
+                }
+                ui.label(RichText::new(match joint {
+                    crate::split::Joint::Dowels => "Holes for steel dowel pins in both cut faces, as far apart as the section allows.",
+                    crate::split::Joint::Dovetail => "A dovetail on piece 1 slides into a slot in piece 2, with the sliding fit as the gap.",
+                    crate::split::Joint::Bolts => "An ear on each side of each piece, bolted together with a nut.",
+                    crate::split::Joint::Plain => "Flat cut faces to glue.",
+                }).weak());
             }
             FeatureKind::Component { part, design, values, only, position } => {
                 row(ui, "Library part", |ui| {

@@ -25,7 +25,9 @@ mod shell;
 mod sketch;
 mod solid;
 mod store;
+mod printable;
 mod printer;
+mod split;
 mod theme;
 mod three_mf;
 
@@ -39,6 +41,7 @@ fn main() -> eframe::Result<()> {
     //           | --print-check <design.formforge>
     //           | --export-plates <folder> <design.formforge> [--copies N]
     //           | [--plate] [--copies N]   (open the Plate window)
+    //           | [--select <feature name>]   (select a feature in the timeline)
     //           | --collisions <design.formforge>
     //           | --bom <design.formforge>   | --drawing <out.svg> <design.formforge>
     //           | --mcp [design.formforge] [--mcp-write]   (MCP server on stdio, no window)
@@ -108,6 +111,7 @@ fn main() -> eframe::Result<()> {
     let mut open_bom = false;
     let mut open_plate = false;
     let mut copies = 0u32;
+    let mut select: Option<String> = None;
     let mut args = argv.into_iter();
     while let Some(a) = args.next() {
         if in_pictures && !a.starts_with("--") {
@@ -122,6 +126,7 @@ fn main() -> eframe::Result<()> {
             "--arm" => open_arm = true,
             "--parts" => open_bom = true,
             "--plate" => open_plate = true,
+            "--select" => select = args.next(),
             "--copies" => copies = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
             "--sample" => sample = args.next(),
             "--copilot" => copilot_prompt = args.next(),
@@ -147,6 +152,9 @@ fn main() -> eframe::Result<()> {
             a.bom.open = open_bom;
             a.plate.open = open_plate;
             a.plate.default_copies = copies;
+            if let Some(name) = &select {
+                a.select_feature_named(name);
+            }
             if open_print {
                 a.print.open = true;
                 a.print.highlight = true;

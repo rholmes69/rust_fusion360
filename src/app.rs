@@ -403,6 +403,17 @@ impl App {
         self.selected_body().or_else(|| self.model.bodies.last().map(|b| b.id))
     }
 
+    /// Selects the feature with this name (the --select startup option).
+    pub fn select_feature_named(&mut self, name: &str) {
+        if let Some(f) = self.doc.features.iter().find(|f| f.name.eq_ignore_ascii_case(name)) {
+            self.sel = Sel::Feature(f.id);
+        }
+    }
+
+    pub(super) fn select_new_feature(&mut self, id: FeatureId, msg: &str) {
+        self.select_new(id, msg);
+    }
+
     fn select_new(&mut self, id: FeatureId, msg: &str) {
         self.sel = Sel::Feature(id);
         self.status = msg.into();

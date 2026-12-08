@@ -45,16 +45,18 @@ pub struct Material {
     pub abrasive: bool,
     /// Warps in open air: an enclosed printer is recommended.
     pub warps: bool,
+    /// Strain a snap-fit arm can take again and again without cracking (fraction).
+    pub snap_strain: f64,
 }
 
 pub const MATERIALS: [Material; 7] = [
-    Material { id: "pla", name: "PLA", overhang_deg: 45.0, bridge_max: 10.0, walls: 2.0, abrasive: false, warps: false },
-    Material { id: "petg", name: "PETG", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.0, abrasive: false, warps: false },
-    Material { id: "abs", name: "ABS", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.0, abrasive: false, warps: true },
-    Material { id: "asa", name: "ASA", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.0, abrasive: false, warps: true },
-    Material { id: "tpu", name: "TPU (flexible)", overhang_deg: 35.0, bridge_max: 4.0, walls: 3.0, abrasive: false, warps: false },
-    Material { id: "pet_cf", name: "PET-CF (carbon fibre)", overhang_deg: 45.0, bridge_max: 10.0, walls: 2.5, abrasive: true, warps: false },
-    Material { id: "pa_cf", name: "PA-CF (nylon carbon fibre)", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.5, abrasive: true, warps: true },
+    Material { id: "pla", name: "PLA", overhang_deg: 45.0, bridge_max: 10.0, walls: 2.0, abrasive: false, warps: false, snap_strain: 0.015 },
+    Material { id: "petg", name: "PETG", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.0, abrasive: false, warps: false, snap_strain: 0.03 },
+    Material { id: "abs", name: "ABS", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.0, abrasive: false, warps: true, snap_strain: 0.025 },
+    Material { id: "asa", name: "ASA", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.0, abrasive: false, warps: true, snap_strain: 0.025 },
+    Material { id: "tpu", name: "TPU (flexible)", overhang_deg: 35.0, bridge_max: 4.0, walls: 3.0, abrasive: false, warps: false, snap_strain: 0.15 },
+    Material { id: "pet_cf", name: "PET-CF (carbon fibre)", overhang_deg: 45.0, bridge_max: 10.0, walls: 2.5, abrasive: true, warps: false, snap_strain: 0.012 },
+    Material { id: "pa_cf", name: "PA-CF (nylon carbon fibre)", overhang_deg: 45.0, bridge_max: 8.0, walls: 2.5, abrasive: true, warps: true, snap_strain: 0.02 },
 ];
 
 pub fn printer(id: &str) -> Option<&'static Printer> {
@@ -146,6 +148,18 @@ pub fn fit_from_coupon(screw_hole: usize, press_hole: usize, slide_hole: usize) 
 
 /// The design parameter that widens every screw hole in a design.
 pub const HOLE_OFFSET_PARAM: &str = "hole_offset";
+/// Design parameters with the press and sliding fits (gap on the diameter, mm), used by
+/// print-in-place hinges, dovetails and dowel holes.
+pub const PRESS_PARAM: &str = "fit_press";
+pub const SLIDE_PARAM: &str = "fit_slide";
+/// Fits used when a design has no fit parameters: typical for a 0.4 mm nozzle.
+pub const DEFAULT_FIT: Fit = Fit { hole_offset: 0.0, press: 0.1, slide: 0.3 };
+
+/// The fits a design uses: its fit parameters, or [`DEFAULT_FIT`].
+pub fn design_fit(vars: &crate::expr::Vars) -> Fit {
+    let get = |k: &str, d: f32| vars.get(k).map_or(d, |v| (*v as f32).clamp(-1.0, 1.0));
+    Fit { hole_offset: get(HOLE_OFFSET_PARAM, 0.0), press: get(PRESS_PARAM, DEFAULT_FIT.press), slide: get(SLIDE_PARAM, DEFAULT_FIT.slide) }
+}
 
 #[cfg(test)]
 mod tests {

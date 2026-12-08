@@ -56,7 +56,14 @@ profiles and no slicer or network link yet.
 - **Export plate** as one 3MF with positions, so the slicer opens it as it was laid out.
 - *Builds on:* `print::arrange`, `print::lay_flat`, `print::off_bed`, `three_mf.rs`.
 
-## 4. Split oversize parts with joints
+## 4. Split oversize parts with joints (done)
+> The **Split** feature (toolbar **PRINT-READY > Split**, or **Split to fit** in the Plate window) cuts a
+> body across X, Y or Z into two named pieces ("Arm 1", "Arm 2"); splitting a piece again numbers on.
+> Joints: **dowel pins** (holes at the pin's true size plus `hole_offset`, placed as far apart as the
+> section allows), a **dovetail** (gap from `fit_slide`), **bolted ears** (screws and nuts in the BOM), or
+> none. Split to fit cuts evenly across the longest side only, so a part that is too wide as well as
+> too long needs another cut placed by hand.
+
 - When a body is taller or wider than 256 mm, FormForge suggests cut planes. Long robot arm links are the
   usual case.
 - Each cut adds a joint: **dowel pin holes**, a **dovetail**, or **bolt flanges** with holes from the
@@ -64,7 +71,14 @@ profiles and no slicer or network link yet.
 - The pieces become named bodies in the timeline, and the BOM lists the pins and bolts.
 - *Builds on:* `csg.rs` (intersect/subtract with half-spaces), `hardware.rs`, `bom.rs`.
 
-## 5. Print-ready robot features
+## 5. Print-ready robot features (done)
+> The **PrintFeature** feature (toolbar **PRINT-READY**, `src/printable.rs`): insert boss, nut pocket
+> (with two bridging layers), teardrop hole, snap-fit arm (the hook is checked against the material's
+> strain limit) and print-in-place hinge (gap = `fit_slide` + 0.2 mm). Inserts and nuts go in the BOM.
+> **Use in this design** in Print Check now also sets `fit_press` and `fit_slide`. The Copilot and MCP
+> take `PrintFeature` and `Split`. Not built: snap-fit clips other than the cantilever arm, side-entry
+> nut slots, and Copilot "here" placement from a picked face.
+
 - **Print-in-place hinges** and pin joints, with clearance from item 2.
 - **Snap-fit** clips and cantilever latches sized for the chosen material: PETG and nylon flex, PLA cracks.
 - **Heat-set insert bosses** and **captive nut pockets** with bridging layers, so the part prints without supports.
@@ -138,8 +152,8 @@ profiles and no slicer or network link yet.
 | 1 | **1. Printer and material profiles** | Cheap foundation that every other item reads; the checks become right for your printer at once. |
 | 2 | **2. Fit calibration coupon** | One print gives real clearances for your printer; items 4, 5 and the hole wizard reuse them. |
 | 3 | **3. Plate layout** | Needed by slicing and printing; mostly reuses `print::arrange`. |
-| 4 | **5. Print-ready robot features** | High value for robot parts and pure geometry, so no network risk. |
-| 5 | **4. Split oversize parts** | Uses the joints from 5 and the clearances from 2; CSG cuts are the riskiest geometry here. |
+| 4 | **5. Print-ready robot features** (done) | High value for robot parts and pure geometry, so no network risk. |
+| 5 | **4. Split oversize parts** (done) | Uses the joints from 5 and the clearances from 2; CSG cuts are the riskiest geometry here. |
 | 6 | **6. Slice** | Elegoo Slicer is installed and its command line works; gives real print times to the BOM. |
 | 7 | **7. Connection and status** | First networked item; read-only, so safe for testing the unofficial protocol on your printer. |
 | 8 | **8. Upload and print** | Needs 6 and 7, and must be tested carefully on the real printer. |

@@ -240,6 +240,36 @@ pub enum FeatureKind {
         #[serde(default)]
         target: Option<BodyId>,
     },
+    /// A print-ready feature (see `printable`): an insert boss, nut pocket or snap-fit arm on
+    /// the target body (the last one if None), a teardrop hole cut into it, or a print-in-place
+    /// hinge as two new bodies. What size, length, width and undercut mean depends on the part.
+    PrintFeature {
+        part: crate::printable::PrintPart,
+        size: String,
+        length: String,
+        #[serde(default = "zero")]
+        width: String,
+        #[serde(default = "zero")]
+        undercut: String,
+        plane: PlaneKind,
+        position: [String; 3],
+        #[serde(default)]
+        flip: bool,
+        #[serde(default)]
+        target: Option<BodyId>,
+    },
+    /// Cuts a body across an axis at `at` (world mm; empty = the middle) into two pieces that
+    /// replace it, with a joint on the cut faces (see `split`).
+    Split {
+        body: BodyId,
+        axis: Axis,
+        #[serde(default)]
+        at: String,
+        #[serde(default)]
+        joint: crate::split::Joint,
+        #[serde(default)]
+        size: String,
+    },
     /// A design from the part library, rebuilt with its own timeline. `values` overrides
     /// the part's parameters (expressions in this design); `only` keeps just those bodies.
     Component {
@@ -293,6 +323,8 @@ impl FeatureKind {
             FeatureKind::ScrewHole { .. } => "ScrewHole",
             FeatureKind::Shell { .. } => "Shell",
             FeatureKind::Rib { .. } => "Rib",
+            FeatureKind::PrintFeature { .. } => "PrintFeature",
+            FeatureKind::Split { .. } => "Split",
         }
     }
 
@@ -317,8 +349,10 @@ impl FeatureKind {
             | FeatureKind::RobotLink { target, .. }
             | FeatureKind::Hardware { target, .. }
             | FeatureKind::ScrewHole { target, .. }
-            | FeatureKind::Rib { target, .. } => target.iter().copied().collect(),
+            | FeatureKind::Rib { target, .. }
+            | FeatureKind::PrintFeature { target, .. } => target.iter().copied().collect(),
             FeatureKind::Shell { target, .. } => vec![*target],
+            FeatureKind::Split { body, .. } => vec![*body],
             _ => vec![],
         }
     }
@@ -623,6 +657,11 @@ pub struct Model {
     pub errors: HashMap<FeatureId, String>,
     pub param_errors: Vec<String>,
     pub vars: Vars,
+    /// Bought parts that features need but don't model as bodies (dowel pins, inserts, nuts).
+    pub purchased: Vec<(FeatureId, crate::printable::Purchased)>,
+    /// Pieces made by splits: (name of the whole body, piece number), so that splitting a piece
+    /// again numbers on ("Arm 2" splits into "Arm 2" and "Arm 3").
+    pieces: HashMap<BodyId, (String, usize)>,
     body_count: usize,
 }
 
@@ -665,6 +704,10 @@ impl Replayer {
         let mut new_cache = Vec::with_capacity(n);
         for (i, f) in doc.features[..n].iter().enumerate() {
             hash_str(&mut h, &serde_json::to_string(f).unwrap_or_default());
+            // split pieces are named after the body they came from
+            if let FeatureKind::Split { body, .. } = &f.kind {
+                hash_str(&mut h, doc.appearance.get(body).and_then(|a| a.name.as_deref()).unwrap_or(""));
+            }
             let key = h.finish();
             if let Some((k, m)) = self.cache.get(i) {
                 if *k == key {
@@ -783,6 +826,11 @@ fn combine_new(m: &mut Model, f: &Feature, geo: Geo, op: BodyOp, target: Option<
         }
     }
     Ok(())
+}
+
+/// The body a join went into: the target, or the last body.
+fn built_target(m: &Model, target: Option<BodyId>) -> Option<BodyId> {
+    target.filter(|t| m.body(*t).is_some()).or(m.bodies.last().map(|b| b.id))
 }
 
 /// A prism with the feature's rounded or bevelled edges.
@@ -1097,6 +1145,60 @@ fn apply(m: &mut Model, f: &Feature, _app: &BTreeMap<BodyId, Appearance>) -> Res
                 }
             }
         }
+        FeatureKind::PrintFeature { part, size, length, width, undercut, plane, position, flip, target } => {
+            let spec = crate::printable::Spec {
+                part: *part,
+                size,
+                length: ev(m, length, "length")?,
+                width: ev(m, width, "width")?,
+                undercut: ev(m, undercut, "undercut")?,
+                plane: *plane,
+                origin: ev3(m, position, "position")?.as_dvec3().to_array(),
+                flip: *flip,
+                fit: crate::printer::design_fit(&m.vars),
+            };
+            let built = crate::printable::build(&spec)?;
+            if let Some(g) = built.join {
+                combine_new(m, f, g, BodyOp::Join, *target)?;
+            }
+            if let Some(g) = built.cut {
+                match (built_target(m, *target), part) {
+                    // a boss's hole goes into the body it was joined to
+                    (Some(t), crate::printable::PrintPart::InsertBoss) => boolean_into(m, t, &g, BoolOp::Subtract)?,
+                    _ => combine_new(m, f, g, BodyOp::Cut, *target)?,
+                }
+            }
+            for (k, (name, g)) in built.bodies.into_iter().enumerate() {
+                let id = new_body(m, f, k as u64, g);
+                if let Some(b) = m.bodies.iter_mut().find(|b| b.id == id) {
+                    b.name = name;
+                }
+            }
+            m.purchased.extend(built.hardware.into_iter().map(|h| (f.id, h)));
+        }
+        FeatureKind::Split { body, axis, at, joint, size } => {
+            let b = m.body(*body).ok_or("the body to split no longer exists")?.clone();
+            let at = if at.trim().is_empty() { crate::split::middle(&b.geo, *axis).ok_or("the body is empty")? } else { ev(m, at, "cut position")? };
+            let size = if size.trim().is_empty() { joint.default_size() } else { size.as_str() };
+            let p = crate::split::split(&b.geo, *axis, at, *joint, size, crate::printer::design_fit(&m.vars))?;
+            let (name, n) = match _app.get(body).and_then(|a| a.name.clone()) {
+                Some(renamed) => (renamed, 1),
+                None => m.pieces.get(body).cloned().unwrap_or_else(|| (b.name.clone(), 1)),
+            };
+            m.bodies.retain(|x| x.id != *body);
+            for (k, g) in [p.a, p.b].into_iter().enumerate() {
+                let id = new_body(m, f, k as u64, g);
+                m.pieces.insert(id, (name.clone(), n + k));
+                if let Some(nb) = m.bodies.iter_mut().find(|x| x.id == id) {
+                    nb.name = format!("{name} {}", n + k);
+                    if k == 0 {
+                        nb.color = b.color;
+                        Arc::make_mut(&mut nb.geo).set_color(b.color);
+                    }
+                }
+            }
+            m.purchased.extend(p.hardware.into_iter().map(|h| (f.id, h)));
+        }
         FeatureKind::Component { part, design, values, only, position } => {
             let mut d = (**design).clone();
             d.versions.clear();
@@ -1399,5 +1501,39 @@ mod tests {
         let mut newer = d.clone();
         newer.version = 99;
         assert!(Document::from_json(&newer.to_json()).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn split_and_print_features_replay_with_their_hardware() {
+        use crate::printable::PrintPart;
+        use crate::split::Joint;
+        let mut d = Document::default();
+        let bar = d.add(FeatureKind::Box { size: s3([400.0, 20.0, 30.0]), position: s3([0.0; 3]), op: BodyOp::NewBody, target: None, edges: Default::default() });
+        let pf = |part: PrintPart, pos: [f64; 3], target: Option<BodyId>| {
+            let v = part.defaults();
+            FeatureKind::PrintFeature { part, size: v[0].into(), length: v[1].into(), width: v[2].into(), undercut: v[3].into(), plane: part.default_plane(), position: s3(pos), flip: false, target }
+        };
+        d.add(pf(PrintPart::InsertBoss, [100.0, 20.0, 0.0], Some(body_id(bar, 0))));
+        d.add(pf(PrintPart::NutPocket, [-100.0, 20.0, 0.0], Some(body_id(bar, 0))));
+        let c1 = d.add(FeatureKind::Split { body: body_id(bar, 0), axis: Axis::X, at: "-70".into(), joint: Joint::Dowels, size: "4".into() });
+        d.add(FeatureKind::Split { body: body_id(c1, 1), axis: Axis::X, at: "70".into(), joint: Joint::Dovetail, size: String::new() });
+        d.add(pf(PrintPart::Hinge, [0.0, 0.0, 80.0], None));
+        let m = replay(&d);
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+        let names: Vec<&str> = m.bodies.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["Body1 1", "Body1 2", "Body1 3", "Hinge leaf A", "Hinge leaf B"]);
+        for b in &m.bodies {
+            assert!(b.geo.is_closed_manifold(), "{} is not closed", b.name);
+            let (lo, hi) = b.geo.bounds().unwrap();
+            assert!(hi.x - lo.x < 246.0, "{} is {} mm long", b.name, hi.x - lo.x);
+        }
+        let rows = crate::bom::bom(&d, &m);
+        let qty = |n: &str| rows.iter().find(|r| r.name == n).map_or(0, |r| r.qty);
+        assert_eq!(qty("4 x 12 mm dowel pin"), 2);
+        assert_eq!(qty("M3 heat-set insert"), 1);
+        assert_eq!(qty("M3 hex nut"), 1);
+        // the hinge's two leaves go onto the plate as one part
+        let parts: Vec<String> = crate::print::bodies(&d, &m, None).into_iter().map(|b| b.name).collect();
+        assert_eq!(parts, ["Body1 1", "Body1 2", "Body1 3", "PrintFeature3"]);
     }
 }

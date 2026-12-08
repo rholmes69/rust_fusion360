@@ -34,7 +34,7 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 /// Feature types for "add".
-pub const TYPES: &[&str] = &["Box", "Cylinder", "Hole", "ScrewHole", "Sphere", "Torus", "Gear", "ServoMount", "RobotLink", "Hardware", "Shell", "Rib", "Move", "Pattern", "Mirror", "Combine"];
+pub const TYPES: &[&str] = &["Box", "Cylinder", "Hole", "ScrewHole", "Sphere", "Torus", "Gear", "ServoMount", "RobotLink", "Hardware", "Shell", "Rib", "Move", "Pattern", "Mirror", "Combine", "PrintFeature", "Split"];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Command {
@@ -185,13 +185,23 @@ Each command is an object with "action" plus only the fields it needs:
   hollow): turns a solid block into a housing, a box with an open top, or a tube.
 - Rib: add type Rib with params start [x,y,z], end [x,y,z] (both in the plane), plane top|front|side, thickness, flip,
   target: a stiffening wall from the line across the plane until it meets the body (a gusset in an L-bracket's corner).
+- Print-ready features: add type PrintFeature with params part = insert boss | nut pocket | teardrop hole | snap-fit |
+  hinge, plane, position, target (the body), flip. Insert boss: size M3, length = boss height; it stands up from the
+  position with a heat-set insert hole. Nut pocket: size M3, length = depth; a captive nut pocket with bridging layers and
+  the screw hole, cut down from the position (flip true for a pocket on a bottom face). Teardrop hole: size M3 or a
+  diameter, length = depth, plane front|side (horizontal holes only). Snap-fit: size = arm thickness (1.6), length (15),
+  width (6), undercut = hook depth (1.4 for PLA); the arm lies on the plane along its first axis from the position.
+  Hinge: size = knuckle diameter (8), length (30), width = leaf width (15); a print-in-place hinge as two new bodies.
+- Split: add type Split with params target (the body), axis X|Y|Z, at (the cut position along the axis, world mm;
+  leave it out for the middle), joint = dowels | dovetail | bolts | none, size (pin diameter, or bolt M3): cuts a body
+  too big for the printer into two pieces that join again. Split the second piece again for more pieces.
 - fillet / chamfer: round or bevel the edges of a Box or plate: target (body), value (size in mm), params edges =
   corners (the edges along the height or thickness; default) | top | bottom | both (top and bottom) | all.
 - hide / show: target (body).
 - add_joint: name, type revolute | slider, target (the moving child body), params parent (body or "ground"),
   origin [x,y,z], axis X|Y|Z, min, max, value.
 - set_joint: target (joint name), value (degrees or mm).
-- load_sample: name = robot_arm | servo_bracket | gear_pair.   clear: start a new empty design.
+- load_sample: name = robot_arm | servo_bracket | gear_pair | fit_coupon | print_ready.   clear: start a new empty design.
 - frame: fit the view.   undo / redo.
 - chat: when the user only asks a question (put the answer in reply, no other commands).
 "target" can also be "last" (the last body you made) or "selected" (the body the user selected).
@@ -220,6 +230,8 @@ fillet/chamfer (target, value size, params edges corners|top|bottom|both|all; Bo
 Hardware (part Screw|Nut|Washer|Standoff|Bearing|Shaft|Servo|Horn, size M3|608|SG90, length, position),
 ScrewHole (size M3, fit clearance|tapped|counterbore|heatset, depth, position on the face, target),
 Shell (thickness, open none|top|bottom|both, target), Rib (start, end, plane, thickness, flip, target),
+PrintFeature (part insert boss|nut pocket|teardrop hole|snap-fit|hinge, size, length, width, undercut, plane, position, target),
+Split (target, axis, at, joint dowels|dovetail|bolts|none, size),
 add_joint (name, type revolute|slider, target child, params parent origin axis min max), set_joint (target, value),
 plate (params shape rect|circle, plane top|front|side, center [u,v], width, height, radius, thickness, holes), undo, chat.
 Types: Box (size [x,y,z], position = bottom centre), Cylinder/Hole (diameter, height/depth, axis, position = base centre),
@@ -874,6 +886,73 @@ fn make_feature(doc: &Document, b: &Batch, c: &Command, kind: &str, p: &mut P) -
             };
             FeatureKind::Pattern { body, kind, count, join: p.flag(&["join", "merge"]) }
         }
+        "PrintFeature" => {
+            use crate::printable::PrintPart;
+            let part_s = p.get(&["part", "kind", "feature", "what"]).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let part = PrintPart::parse(&part_s).ok_or_else(|| format!("unknown print feature '{part_s}' (use insert boss, nut pocket, teardrop hole, snap-fit or hinge)"))?;
+            let d = part.defaults();
+            let size = match p.get(&["size", "screw", "thread", "diameter", "d", "thickness", "t", "knuckle"]) {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => d[0].to_string(),
+            };
+            let size = match part {
+                PrintPart::InsertBoss | PrintPart::NutPocket => crate::hardware::metric(&size).map(|m| m.name.to_string()).ok_or_else(|| format!("unknown screw size '{size}' (use M2 to M8)"))?,
+                _ => size,
+            };
+            let length = p.expr(&["length", "l", "height", "depth", "h"], d[1])?;
+            let width = p.expr(&["width", "w", "leaf", "leaf_width"], d[2])?;
+            let undercut = p.expr(&["undercut", "hook", "hook_depth"], d[3])?;
+            let target = match (&target_name, part.makes_bodies()) {
+                (Some(t), false) => Some(resolve_body(doc, b, t).ok_or_else(|| format!("there is no body called '{t}'"))?),
+                _ => None,
+            };
+            FeatureKind::PrintFeature {
+                part,
+                size,
+                length,
+                width,
+                undercut,
+                plane: p.plane(part.default_plane())?,
+                position: p.vec3(&["position", "center", "centre", "at", "pos"], zero)?,
+                flip: p.flag(&["flip", "upwards", "bottom", "reverse", "other_side"]),
+                target,
+            }
+        }
+        "Split" => {
+            // an edit keeps the body by id: the split itself replaced it, so it has no name now
+            let body = match p.get(&["__body"]).and_then(|v| v.as_u64()) {
+                Some(id) => id,
+                None => subject(p)?,
+            };
+            let axis = match p.get(&["axis", "direction", "across"]) {
+                Some(v) => parse_axis(v).ok_or_else(|| format!("unknown axis {v} (use X, Y or Z)"))?,
+                // across the longest side
+                None => {
+                    let m = model::replay(doc);
+                    match m.body(body).and_then(|x| x.geo.bounds()) {
+                        Some((lo, hi)) => {
+                            let s = hi - lo;
+                            if s.x >= s.y && s.x >= s.z { Axis::X } else if s.y >= s.z { Axis::Y } else { Axis::Z }
+                        }
+                        None => Axis::X,
+                    }
+                }
+            };
+            let at = match p.get(&["at", "cut", "offset", "position", "x", "y", "z"]) {
+                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::String(s)) => s.clone(),
+                _ => String::new(),
+            };
+            let joint_s = p.get(&["joint", "join", "connection", "joiner"]).and_then(|v| v.as_str()).unwrap_or("dowels").to_string();
+            let joint = crate::split::Joint::parse(&joint_s).ok_or_else(|| format!("unknown joint '{joint_s}' (use dowels, dovetail, bolts or none)"))?;
+            let size = match p.get(&["size", "diameter", "bolt", "pin", "screw"]) {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => joint.default_size().to_string(),
+            };
+            FeatureKind::Split { body, axis, at, joint, size }
+        }
         "Mirror" => FeatureKind::Mirror { body: subject(p)?, plane: p.plane(PlaneKind::YZ)?, join: p.flag(&["join", "merge"]) },
         "Combine" => {
             let keep = subject(p)?;
@@ -923,6 +1002,9 @@ fn canonical_type(t: &str) -> Option<&'static str> {
         | "servobody" | "servomodel" => "Hardware",
         "shell" | "hollow" | "shellbody" | "hollowout" => "Shell",
         "rib" | "gusset" | "web" | "stiffener" | "brace" => "Rib",
+        "printfeature" | "printready" | "hinge" | "printinplacehinge" | "snapfit" | "snap" | "clip" | "latch" | "insertboss" | "boss" | "nutpocket" | "nuttrap"
+        | "captivenut" | "teardrop" | "teardrophole" => "PrintFeature",
+        "split" | "splitbody" | "cutinpieces" | "splitpart" => "Split",
         "screwhole" | "holewizard" | "counterbore" | "counterborehole" | "tappedhole" | "threadedhole" | "inserthole" | "heatset" | "heatsetinsert" | "clearancehole" => "ScrewHole",
         _ => return None,
     })
@@ -969,6 +1051,8 @@ fn makes_new_body(k: &FeatureKind) -> bool {
         FeatureKind::Move { copy, .. } => *copy,
         FeatureKind::Import { .. } | FeatureKind::Component { .. } => true,
         FeatureKind::Hardware { op, .. } => *op == BodyOp::NewBody,
+        FeatureKind::PrintFeature { part, .. } => part.makes_bodies(),
+        FeatureKind::Split { .. } => true,
         _ => false,
     }
 }
@@ -986,7 +1070,8 @@ fn changed_body(k: &FeatureKind) -> Option<BodyId> {
         | FeatureKind::Extrude { target, .. }
         | FeatureKind::Hardware { target, .. }
         | FeatureKind::ScrewHole { target, .. }
-        | FeatureKind::Rib { target, .. } => *target,
+        | FeatureKind::Rib { target, .. }
+        | FeatureKind::PrintFeature { target, .. } => *target,
         FeatureKind::Combine { target, .. } | FeatureKind::Shell { target, .. } => Some(*target),
         _ => None,
     }
@@ -1288,6 +1373,28 @@ fn current_params(_doc: &Document, b: &Batch, k: &FeatureKind) -> Option<Map<Str
             m.insert("flip".into(), json!(flip));
             tgt(&mut m, target);
         }
+        FeatureKind::PrintFeature { part, size, length, width, undercut, plane, position, flip, target } => {
+            m.insert("__type".into(), json!("PrintFeature"));
+            m.insert("part".into(), json!(part.label()));
+            m.insert("size".into(), json!(size));
+            m.insert("length".into(), json!(length));
+            m.insert("width".into(), json!(width));
+            m.insert("undercut".into(), json!(undercut));
+            m.insert("plane".into(), plane_s(plane));
+            m.insert("position".into(), v3(position));
+            m.insert("flip".into(), json!(flip));
+            tgt(&mut m, target);
+        }
+        FeatureKind::Split { body, axis, at, joint, size } => {
+            m.insert("__type".into(), json!("Split"));
+            m.insert("axis".into(), json!(axis.label()));
+            if !at.is_empty() {
+                m.insert("at".into(), json!(at));
+            }
+            m.insert("joint".into(), json!(joint.label()));
+            m.insert("size".into(), json!(size));
+            m.insert("__body".into(), json!(body));
+        }
         FeatureKind::ScrewHole { size, fit, depth, plane, position, target } => {
             m.insert("__type".into(), json!("ScrewHole"));
             m.insert("size".into(), json!(size));
@@ -1327,11 +1434,14 @@ fn apply_inner(doc: &mut Document, b: &mut Batch, c: &Command, log: &mut Vec<Log
             let t = c.kind.clone().or_else(|| merged_params(c).get("type").and_then(|v| v.as_str().map(String::from))).ok_or("add needs a type")?;
             // small models write a screw size ("M3", "M4 hole") for a clearance hole
             let lt = t.to_ascii_lowercase();
+            let is_print = ["boss", "pocket", "trap", "captive", "hinge", "snap", "clip", "latch", "teardrop", "printfeature", "print feature"].iter().any(|w| lt.contains(w));
             let hole_words = ["counterbore", "tapped", "heat", "insert", "screw hole", "screwhole", "hole wizard"];
-            let is_screw_hole = hole_words.iter().any(|w| lt.contains(w));
-            let is_hardware = !lt.contains("hole") && ["screw", "bolt", "nut", "washer", "standoff", "spacer", "bearing", "horn"].iter().any(|w| lt.contains(w));
+            let is_screw_hole = !is_print && hole_words.iter().any(|w| lt.contains(w));
+            let is_hardware = !is_print && !lt.contains("hole") && ["screw", "bolt", "nut", "washer", "standoff", "spacer", "bearing", "horn"].iter().any(|w| lt.contains(w));
             let screw = if is_screw_hole || is_hardware { None } else { screw_clearance(&t) };
-            let kind_name = if is_screw_hole {
+            let kind_name = if is_print {
+                "PrintFeature"
+            } else if is_screw_hole {
                 "ScrewHole"
             } else if is_hardware {
                 "Hardware"
@@ -1343,6 +1453,9 @@ fn apply_inner(doc: &mut Document, b: &mut Batch, c: &Command, log: &mut Vec<Log
             let mut params = merged_params(c);
             // "type": "Screw" / "608 bearing" / "counterbore": keep what was asked for
             if kind_name == "Hardware" && !params.contains_key("part") {
+                params.insert("part".into(), json!(t));
+            }
+            if kind_name == "PrintFeature" && !params.contains_key("part") {
                 params.insert("part".into(), json!(t));
             }
             if kind_name == "ScrewHole" && !params.contains_key("fit") {
@@ -2000,5 +2113,34 @@ mod tests {
         assert!(is_quick_edit("make the forearm longer", false));
         assert!(!is_quick_edit("make the forearm longer", true));
         assert!(!is_quick_edit("design a hexapod robot leg", false));
+    }
+
+    #[test]
+    fn print_ready_features_and_splits() {
+        let mut doc = Document::default();
+        let (_, log) = run(
+            &mut doc,
+            r#"{"reply":"ok","commands":[
+              {"action":"add","type":"Box","name":"Arm","params":{"size":[400,20,30],"position":[0,0,0]}},
+              {"action":"add","type":"heat-set insert boss","params":{"size":"M3","height":6,"position":[100,20,0]},"target":"Arm"},
+              {"action":"add","type":"captive nut pocket","params":{"size":"m3","depth":20,"position":[-100,20,0]},"target":"Arm"},
+              {"action":"add","type":"hinge","name":"Lid hinge","params":{"position":[0,0,80],"diameter":8,"length":30,"width":15}},
+              {"action":"add","type":"Split","target":"Arm","params":{"joint":"bolts"}}]}"#,
+        );
+        assert!(errors(&log).is_empty(), "{log:?}");
+        let kinds: Vec<&FeatureKind> = doc.features.iter().map(|f| &f.kind).collect();
+        assert!(matches!(kinds[1], FeatureKind::PrintFeature { part: crate::printable::PrintPart::InsertBoss, .. }));
+        assert!(matches!(kinds[2], FeatureKind::PrintFeature { part: crate::printable::PrintPart::NutPocket, size, .. } if size == "M3"));
+        assert!(matches!(kinds[3], FeatureKind::PrintFeature { part: crate::printable::PrintPart::Hinge, target: None, .. }));
+        assert!(matches!(kinds[4], FeatureKind::Split { axis: Axis::X, joint: crate::split::Joint::Bolts, .. }));
+        let m = model::replay(&doc);
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+        let names: Vec<&str> = m.bodies.iter().map(|b| b.name.as_str()).collect();
+        assert!(names.contains(&"Arm 1") && names.contains(&"Arm 2") && names.contains(&"Lid hinge") && names.contains(&"Hinge leaf B"), "{names:?}");
+        // edit: a dovetail instead of bolts
+        let (_, log) = run(&mut doc, r#"{"reply":"ok","commands":[{"action":"edit","target":"Split1","params":{"joint":"dovetail"}}]}"#);
+        assert!(errors(&log).is_empty(), "{log:?}");
+        assert!(matches!(&doc.features[4].kind, FeatureKind::Split { joint: crate::split::Joint::Dovetail, .. }));
+        assert!(model::replay(&doc).errors.is_empty());
     }
 }

@@ -176,7 +176,7 @@ impl App {
                     Some(f) => {
                         ui.label(format!("{}: screw holes {:+.2} mm, press fit {:+.2} mm, sliding fit {:+.2} mm.", crate::printer::material_name(&s.material), f.hole_offset, f.press, f.slide));
                         ui.horizontal(|ui| {
-                            if ui.button("Use in this design").on_hover_text("Sets the design parameter hole_offset, which widens every screw hole").clicked() {
+                            if ui.button("Use in this design").on_hover_text("Sets the design parameters hole_offset (widens every screw hole), fit_press and fit_slide (used by hinges, dovetails and dowel holes)").clicked() {
                                 use_fit = Some(f);
                             }
                             ui.label(RichText::new(format!("this design: {}", design_offset.as_deref().map_or("no hole offset".to_string(), |v| format!("hole_offset = {v} mm")))).weak());
@@ -279,15 +279,21 @@ impl App {
         if let Some(f) = use_fit {
             let v = format!("{:.2}", f.hole_offset);
             let what = crate::printer::fit_key(&self.copilot.settings.print);
-            let comment = format!("screw holes widened by the fit calibration ({what})");
-            match self.doc.params.iter_mut().find(|p| p.name == crate::printer::HOLE_OFFSET_PARAM) {
-                Some(p) => {
-                    p.expr = v.clone();
-                    p.comment = comment;
+            for (name, value, comment) in [
+                (crate::printer::HOLE_OFFSET_PARAM, f.hole_offset, format!("screw holes widened by the fit calibration ({what})")),
+                (crate::printer::PRESS_PARAM, f.press, format!("press-fit gap from the fit calibration ({what})")),
+                (crate::printer::SLIDE_PARAM, f.slide, format!("sliding-fit gap for hinges and dovetails ({what})")),
+            ] {
+                let expr = format!("{value:.2}");
+                match self.doc.params.iter_mut().find(|p| p.name == name) {
+                    Some(p) => {
+                        p.expr = expr;
+                        p.comment = comment;
+                    }
+                    None => self.doc.params.push(crate::model::Param { name: name.into(), expr, comment }),
                 }
-                None => self.doc.params.push(crate::model::Param { name: crate::printer::HOLE_OFFSET_PARAM.into(), expr: v.clone(), comment }),
             }
-            self.status = format!("Screw holes in this design are now {v} mm wider (parameter hole_offset).");
+            self.status = format!("Screw holes in this design are now {v} mm wider; hinges and dovetails use the sliding fit {:.2} mm (parameters hole_offset, fit_press, fit_slide).", f.slide);
         }
         if save_settings {
             self.status = match self.copilot.settings.save() {
