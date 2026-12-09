@@ -13,6 +13,7 @@ mod arm_ui;
 mod bom_ui;
 mod mcp_ui;
 mod printer_ui;
+mod camera_ui;
 mod viewport;
 
 use crate::camera::Camera;
@@ -91,6 +92,7 @@ pub struct App {
     pub bom: bom_ui::BomState,
     pub mcp: mcp_ui::McpState,
     pub printer: printer_ui::PrinterState,
+    pub camera: camera_ui::CameraState,
 }
 
 impl App {
@@ -137,6 +139,7 @@ impl App {
             bom: Default::default(),
             mcp: Default::default(),
             printer: Default::default(),
+            camera: Default::default(),
         };
         if let Some(m) = copilot_model {
             app.copilot.settings.model = m;
@@ -713,6 +716,7 @@ impl eframe::App for App {
         self.poll_views();
         self.poll_slicer(ctx);
         self.tick_printer(ctx);
+        self.tick_camera(ctx);
         if !self.views_drops(ctx) {
             self.copilot_drops(ctx);
         }
@@ -745,6 +749,7 @@ impl eframe::App for App {
         self.print_window(ctx);
         self.plate_window(ctx);
         self.printer_window(ctx);
+        self.camera_window(ctx);
         self.motion_window(ctx);
         self.arm_window(ctx);
         self.bom_window(ctx);

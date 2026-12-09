@@ -144,7 +144,18 @@ profiles and no slicer or network link yet.
 - *Builds on:* a new `printer.rs` worker thread with channels (like `llm.rs`); needs a small WebSocket client
   crate (for example `tungstenite`).
 
-## 8. Upload and start a print
+## 8. Upload and start a print (done, Centauri Carbon 2)
+> `cc2.rs` and the Printer window: **Print on printer...** next to a sliced plate opens a confirmation
+> (file, material, grams, time, parts, plate preview, level-bed and timelapse choices) and nothing
+> happens until you click **Upload and start print** or **Upload only**. The G-code goes up with
+> `PUT :80/upload` in 1 MB pieces over one connection, with the file's MD5 on each piece; a refused
+> piece stops the upload rather than being sent again. Then method 1020 starts it. **Pause**,
+> **Resume** and **Stop...** (asks twice) are in the Printer window while printing. Commands that
+> can't go out at once are dropped and reported, never sent later. The **print history** per design
+> (`print_history.json` next to the settings) records each started print and how it ended. The
+> original Carbon stays read-only, and the Copilot and MCP never start or stop prints. Tested against
+> a pretend Carbon 2; not yet with a real print.
+
 - **Print on Centauri**: export (item 3), slice (item 6), upload over HTTP with an MD5 check and a progress
   bar, then start the print.
 - A confirmation dialog before anything starts, showing the file, material, time and plate preview.
@@ -152,7 +163,15 @@ profiles and no slicer or network link yet.
 - **Pause / Resume / Stop** buttons, and a **print history** per design (date, file, time, result).
 - *Builds on:* items 6 and 7.
 
-## 9. Chamber camera view
+## 9. Chamber camera view (done, Centauri Carbon 2)
+> `src/app/camera_ui.rs` (toolbar **Camera**): the MJPEG stream from port 8080 while the window is open
+> (turned on with method 1042), **Snapshot** saves a JPEG under `snapshots/<design>` next to the
+> settings and adds it to the newest print in the history. The optional **print check** sends a frame
+> to a vision model every N minutes while printing: a local Ollama vision model by default (none is
+> installed yet; `ollama pull qwen2.5vl:3b`), or a cloud model you pick, with the estimated cost per
+> check and per hour shown and the Copilot's session budget applied. A bad verdict shows a warning, a
+> notification and a **Pause the print** button; it never pauses by itself.
+
 - A **Camera** panel showing the printer's chamber camera, with a snapshot button that attaches the picture
   to the design's history.
 - Optional **first-layer / spaghetti check**: send a snapshot every few minutes to a vision model. A local
@@ -179,8 +198,8 @@ profiles and no slicer or network link yet.
 | 5 | **4. Split oversize parts** (done) | Uses the joints from 5 and the clearances from 2; CSG cuts are the riskiest geometry here. |
 | 6 | **6. Slice** (done) | Elegoo Slicer is installed and its command line works; gives real print times to the BOM. |
 | 7 | **7. Connection and status** (done) | First networked item; read-only, so safe for testing the unofficial protocol on your printer. |
-| 8 | **8. Upload and print** | Needs 6 and 7, and must be tested carefully on the real printer. |
-| 9 | **9. Camera** | Needs 7; the AI check is optional and uses vision models, so RAM or cloud cost applies. |
+| 8 | **8. Upload and print** (done) | Needs 6 and 7, and must be tested carefully on the real printer. |
+| 9 | **9. Camera** (done) | Needs 7; the AI check is optional and uses vision models, so RAM or cloud cost applies. |
 | 10 | **10. Multi-colour** | Only for the Centauri Carbon 2 with CANVAS; last, and skipped otherwise. |
 
 **Machine limits:** about 4–7 GB of free RAM, so builds run with `-j 1` and no incremental cache. Item 7
