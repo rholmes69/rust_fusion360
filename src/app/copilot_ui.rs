@@ -37,7 +37,7 @@ pub struct CopilotState {
     client: Option<llm::Client>,
     pub local: Vec<LocalModel>,
     pub models_status: String,
-    catalog: Vec<ModelInfo>,
+    pub catalog: Vec<ModelInfo>,
     catalog_status: String,
     catalog_open: bool,
     catalog_filter: String,

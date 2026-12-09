@@ -402,8 +402,11 @@ impl App {
                 if ui.selectable_label(self.plate.open, "Plate").on_hover_text("Lay the parts out on the printer's build plate; copies, more plates, 3MF per plate, slicing").clicked() {
                     self.plate.open = !self.plate.open;
                 }
-                if ui.selectable_label(self.printer.open, "Printer").on_hover_text("The printer's live status on the local network (read-only)").clicked() {
+                if ui.selectable_label(self.printer.open, "Printer").on_hover_text("The printer on the local network: live status; on a Centauri Carbon 2 also pause, resume, stop and print history").clicked() {
                     self.printer.open = !self.printer.open;
+                }
+                if ui.selectable_label(self.camera.open, "Camera").on_hover_text("The Centauri Carbon 2's chamber camera, snapshots and the optional print check").clicked() {
+                    self.camera.open = !self.camera.open;
                 }
                 if ui.selectable_label(self.views.open, "Pictures to Parts").on_hover_text("Turn 1-9 views of a robot or part into an editable parts list, then build it").clicked() {
                     self.views.open = !self.views.open;

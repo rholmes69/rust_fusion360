@@ -28,6 +28,7 @@ mod store;
 mod printable;
 mod printer;
 mod cc2;
+mod history;
 mod sdcp;
 mod slicer;
 mod split;
@@ -46,7 +47,8 @@ fn main() -> eframe::Result<()> {
     //           | --slice-plates <folder> <design.formforge> [--copies N]   (export and slice each plate)
     //           | --printer-status   (one read of the printer's status, if the connection is on)
     //           | [--plate] [--copies N] [--slice]   (open the Plate window; --slice slices plate 1)
-    //           | [--printer]   (open the Printer window)
+    //           | [--printer] [--camera]   (open the Printer / Camera window)
+    //           | [--print-plate]   (slice plate 1 and open the print confirmation; nothing is sent without a click)
     //           | [--select <feature name>]   (select a feature in the timeline)
     //           | --collisions <design.formforge>
     //           | --bom <design.formforge>   | --drawing <out.svg> <design.formforge>
@@ -122,6 +124,8 @@ fn main() -> eframe::Result<()> {
     let mut open_plate = false;
     let mut slice_now = false;
     let mut open_printer = false;
+    let mut open_camera = false;
+    let mut print_now = false;
     let mut copies = 0u32;
     let mut select: Option<String> = None;
     let mut args = argv.into_iter();
@@ -140,6 +144,8 @@ fn main() -> eframe::Result<()> {
             "--plate" => open_plate = true,
             "--slice" => slice_now = true,
             "--printer" => open_printer = true,
+            "--camera" => open_camera = true,
+            "--print-plate" => print_now = true,
             "--select" => select = args.next(),
             "--copies" => copies = args.next().and_then(|n| n.parse().ok()).unwrap_or(1),
             "--sample" => sample = args.next(),
@@ -164,9 +170,11 @@ fn main() -> eframe::Result<()> {
             a.motion.open = open_motion;
             a.arm.open = open_arm;
             a.bom.open = open_bom;
-            a.plate.open = open_plate || slice_now;
-            a.plate.slice_on_start = slice_now;
+            a.plate.open = open_plate || slice_now || print_now;
+            a.plate.slice_on_start = slice_now || print_now;
+            a.plate.print_on_start = print_now;
             a.printer.open = open_printer;
+            a.camera.open = open_camera;
             a.plate.default_copies = copies;
             if let Some(name) = &select {
                 a.select_feature_named(name);
